@@ -1,16 +1,9 @@
-// Lamplight: the template's sample game, and the bar a Toki game is held to.
+// Happy Little Trees: a day in a log cabin studio with Bob Ross. What the
+// player dabs on the canvas takes root in the valley outside the window.
 //
-// A small lamplighter robot rolls through a walled garden at night. Light the
-// six braziers, ring the bell at the centre and hold out while it tolls, then
-// drive off the Hollow that guards the north gate and leave. Shades and
-// stalkers hunt the light the whole way.
-//
-// This file is the rules of the run. The garden is in world.ts, the robot in
-// robot.ts, the hunters in wisps.ts, sound in audio.ts, textures in textures.ts.
-//
-// Like every game at launch it has no items: src/game/items.json is an empty
-// list, nothing here asks kit.owns, and there is no resume() and no preview.
-// examples/items shows the same game after an items update.
+// This file is the day: where the player walks, what their hands do, what Bob
+// Ross says about it, and how the light goes. The cabin is in studio.ts, the
+// valley in valley.ts, what has been painted in growth.ts and painting.ts.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -18,299 +11,514 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
 import { createSound } from './audio';
-import { clearOverlay, drawOverlay, type Marker } from './overlay';
+import { buildBob } from './bob';
+import { BrushLoad, css, PIGMENTS } from './colours';
+import { setDay, skyUniforms, surroundings } from './daylight';
+import { Growth, MOST } from './growth';
+import { JETTY, LAKE_Y, seasonOf, SEASONS, VIEW, type Kind, type SeasonId } from './land';
+import { clamp, smooth } from './noise';
+import { clearOverlay, drawOverlay } from './overlay';
+import { decode, encode, isLeafy, makeThing, Painting, type Thing } from './painting';
 import { Particles } from './particles';
-import { buildRobot, reflections } from './robot';
-import { Wisps, type WispEvents } from './wisps';
-import { glowTexture } from './textures';
-import { buildWorld, HALF, START } from './world';
+import { bobsPicture, wallPictures } from './scripted';
+import { acornShape, buildSquirrel } from './squirrel';
+import { buildStudio, DECK, floorAt, SHEET } from './studio';
+import { Hand, toolLook, TOOLS } from './tools';
+import { treeKit } from './trees';
+import { buildValley } from './valley';
+import { Words, type Moment } from './words';
 
-type Stage = 'kindle' | 'bell' | 'toll' | 'hollow' | 'leave' | 'endless';
+type Spot = 'canvas' | 'paint' | 'brush' | 'jar' | 'squirrel' | 'fire' | 'logs' | 'bob' | 'hook' | 'acorn';
+interface Target { spot: Spot; index: number; at: THREE.Vector3; reach: number; radius: number }
 
-const RADIUS = 0.45;
-const SPEED = 5;
-const DASH_SPEED = 17;
-const DASH_TIME = 0.2;
-const DASH_RECHARGE = 3.2;
-const PULSE_COST = 0.5;
-const PULSE_RATE = 0.15;
-const LIGHT_SECONDS = 2;
-const BELL_SECONDS = 2;
-const TOLLS = 6;
-const TOLL_GAP = 7;
-const BURN_SECONDS = 55;
-
-const WHITE = new THREE.Color(0xffffff);
+const START = { x: 0.15, z: 0.55, yaw: 0.16, pitch: -0.1 };
+const RADIUS = 0.26;
+const EYE_UP = 1.62;
+const HOLD_SECONDS = 1.1;
+const FINALE_SECONDS = 7;
+const POINTS: Record<Kind, number> = { tree: 10, cloud: 15, mountain: 40, cabin: 40, flowers: 12, glow: 20 };
+/** How near, on the canvas, a dab must fall to count as a second coat. */
+const NEAR: Record<Kind, number> = { tree: 0.017, cloud: 0.05, mountain: 0.06, cabin: 0.05, flowers: 0.03, glow: 0.08 };
+/** What a clean brush paints, so a dab always makes something. */
+const PLAIN: Record<Kind, string> = { tree: '#2f6238', cloud: '#f7f4ee', mountain: '#6f7a92', cabin: '#8d5c36', flowers: '#e8c545', glow: '#f4c38c' };
+const ACORNS: Array<[number, number]> = [
+  [-1.6, 2.7], [2.4, 1.7], [4.5, 2.5], [7.1, 2.5], [8.8, -2.6], [7.2, -10], [6.1, -19], [11.5, -27], [2.4, -35], [9, -47], [-4.5, -58], [6.4, -68], [JETTY.x + 0.3, -94.5],
+];
 
 function setup(kit: Kit): Game {
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 700);
-  kit.renderer.toneMappingExposure = 1.05;
-  // One environment for the whole scene: stone, iron and bronze reflect the same night sky the robot does.
-  // Kept low, so the moon and the fires still do the lighting.
-  scene.environment = reflections(kit);
-  scene.environmentIntensity = 0.3;
+  const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.06, 1500);
+  camera.rotation.order = 'YXZ';
+  scene.add(camera);
+  kit.renderer.toneMappingExposure = 1.0;
+  scene.environment = surroundings(kit.renderer);
+  const fog = new THREE.FogExp2(0xcfe0ea, 0.002);
+  scene.fog = fog;
 
-  const world = buildWorld(kit, scene);
-  const particles = new Particles(kit.quality === 'low' ? 700 : 1800);
+  // ---- the place -----------------------------------------------------------
+  const trees = treeKit(kit);
+  const valley = buildValley(kit, scene, trees);
+  const growth = new Growth(kit, scene, trees);
+  const mine = new Painting(kit, 1);
+  const his = new Painting(kit, 0.5);
+  const wall = [0, 1, 2].map(() => new Painting(kit, 0.4));
+  const look = toolLook(kit);
+  const studio = buildStudio(kit, scene, look, mine, his);
+  const bob = buildBob(kit, look, studio.bobAt, new THREE.Vector3(3.75, 0, -2.95));
+  scene.add(bob.group);
+  const newAcorn = acornShape(kit);
+  const squirrel = buildSquirrel(kit, scene, studio.sill, newAcorn);
+  const hand = new Hand(kit, look);
+  camera.add(hand.root);
+  const particles = new Particles(kit.quality === 'low' ? 300 : 900);
   scene.add(particles.points);
-  const wisps = new Wisps(scene, particles, world.hollowLight, 44);
   const sound = createSound(kit);
-  const total = world.braziers.length;
+  const words = new Words();
 
-  const robot = buildRobot(kit);
-  scene.add(robot.group);
-  world.lanternLight.color.copy(robot.flameColor).lerp(WHITE, 0.4);
+  const sun = new THREE.DirectionalLight(0xffffff, 3);
+  sun.castShadow = true;
+  const shadowSize = kit.quality === 'high' ? 2048 : 1024;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
+  sun.shadow.camera.left = -13;
+  sun.shadow.camera.right = 13;
+  sun.shadow.camera.top = 13;
+  sun.shadow.camera.bottom = -13;
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 110;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.035;
+  scene.add(sun, sun.target);
+  const air = new THREE.HemisphereLight(0xbcd4ee, 0x5a4a30, 0.8);
+  scene.add(air);
+  // The sun is always ahead of the window, so the open sky behind lights the near sides of things.
+  const back = new THREE.DirectionalLight(0xdce6f4, 0.8);
+  back.position.set(-14, 26, 40);
+  scene.add(back);
 
-  // The pulse: a ring of light that runs out along the ground.
-  const ringMaterial = new THREE.MeshBasicMaterial({ color: 0xffc27a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 96).rotateX(-Math.PI / 2), ringMaterial);
-  ring.position.y = 0.1;
-  ring.visible = false;
-  scene.add(ring);
-  const waveMaterial = new THREE.MeshBasicMaterial({ map: glowTexture(kit), color: 0xffc27a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-  const wave = new THREE.Mesh(new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2), waveMaterial);
-  wave.visible = false;
-  scene.add(wave);
-  let ringAge = 1;
-  let ringReach = 6;
+  // A dark sheet before the lens, for the moment between the easel and the wall.
+  const veilLook = new THREE.MeshBasicMaterial({ color: 0x120b06, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false });
+  const veil = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), veilLook);
+  veil.position.z = -0.08;
+  veil.renderOrder = 999;
+  veil.visible = false;
+  camera.add(veil);
 
-  // ---- the run -------------------------------------------------------------
+  const acorns = ACORNS.map(([x, z], i) => {
+    const model = newAcorn();
+    const y = floorAt(x, z);
+    model.position.set(x, y + 0.03, z);
+    model.rotation.set(1.3, i * 1.7, 0.4);
+    model.scale.setScalar(1.7);
+    scene.add(model);
+    return { model, at: new THREE.Vector3(x, y + 0.06, z), back: 0 };
+  });
+
+  const targets: Target[] = [
+    ...studio.paints.map((at, index): Target => ({ spot: 'paint', index, at, reach: 2.7, radius: 0.062 })),
+    ...studio.rack.map((at, index): Target => ({ spot: 'brush', index, at, reach: 2.8, radius: 0.085 })),
+    { spot: 'jar', index: 0, at: studio.jar, reach: 2.7, radius: 0.1 },
+    { spot: 'squirrel', index: 0, at: squirrel.at, reach: 3.4, radius: 0.24 },
+    { spot: 'fire', index: 0, at: studio.hearth, reach: 3, radius: 0.5 },
+    { spot: 'logs', index: 0, at: studio.basket, reach: 3.1, radius: 0.32 },
+    { spot: 'logs', index: 1, at: studio.woodpile, reach: 3, radius: 0.5 },
+    { spot: 'bob', index: 0, at: new THREE.Vector3(studio.bobAt.x, 1.45, studio.bobAt.z), reach: 4.2, radius: 0.4 },
+    { spot: 'hook', index: 0, at: studio.hook, reach: 4.4, radius: 0.55 },
+    ...acorns.map((acorn, index): Target => ({ spot: 'acorn', index, at: acorn.at, reach: 2.7, radius: 0.2 })),
+  ];
+
+  // ---- the day -------------------------------------------------------------
   const player = new THREE.Vector3(START.x, 0, START.z);
   const velocity = new THREE.Vector3();
-  const dashDirection = new THREE.Vector3();
-  const focus = new THREE.Vector3(START.x, 1.5, START.z);
-  const lanternAt = new THREE.Vector3();
-  const scratch = new THREE.Vector3();
-  const viewSize = new THREE.Vector2();
-  let facing = Math.PI;
-  let camYaw = 0;
-  let camPitch = 0.26;
-  let shake = 0;
-
-  let stage: Stage = 'kindle';
-  let endless = false;
-  let pace = 1;
-  let damage = 0.25;
-  let time = 0;
+  const offset = new THREE.Vector3();
+  const reachTo = new THREE.Vector3();
+  const nowhere = new THREE.Vector3(0, 0, 40);
+  const buffer = new THREE.Vector2();
+  const middle = new THREE.Vector2(0, 0);
+  const ray = new THREE.Raycaster();
+  const tone = new THREE.Color();
+  const water = new THREE.Color(0xb9ced2);
+  const load = new BrushLoad();
+  const mixes = new Set<number>();
+  const firsts = new Set<Kind>();
+  const hisThings = bobsPicture();
+  let yaw = START.yaw;
+  let pitch = START.pitch;
+  let eye = EYE_UP;
+  let stride = 0;
+  let tool = 0;
+  let season: SeasonId = 'summer';
+  let dayLength = 300;
+  let day = 0.36;
   let clock = 0;
+  /** Seconds since this day began: the pointer can jump as the mouse is captured, and that is not looking. */
+  let begun = 0;
+  let time = 0;
   let score = 0;
-  let progress = 0;
-  let health = 1;
-  let invulnerable = 0;
-  let hurtFlash = 0;
-  let energy = 1;
-  let flash = 0;
-  const maxDash = 2;
-  let dashCharges = 2;
-  let dashTimer = 0;
-  let dashRefill = 0;
-  const pulseRange = 6;
-  let lit = 0;
-  let channel = 0;
-  let channelTarget = -2; // -2 nothing, -1 the bell, 0 and up a brazier
-  let promptFor = -2;
-  let spawnIn = 5;
-  let tollsDone = 0;
-  let tollIn = 0;
-  let hollowWounds = 0;
+  let playing = false;
   let over = false;
-  let started = false;
-  let lastSpeed = 0;
-  let lanternDim = 1;
-  const burn: number[] = world.braziers.map(() => 0);
+  let closing = false;
+  let finale = -1;
+  let hungSound = false;
+  let hold = 0;
+  let fire = 0.8;
+  let logsLeft = 5;
+  let carryLogs = 0;
+  let carryAcorns = 0;
+  let found = 0;
+  let fed = 0;
+  let tended = 0;
+  let washes = 0;
+  let coats = 0;
+  let visits = 0;
+  let outside = 0;
+  let sawLake = false;
+  let everLoaded = false;
+  let lastDab = 9;
+  let dabU = -1;
+  let dabV = -1;
+  let sinceSaid = 0;
+  let quietIn = 26;
+  let hisDone = -1;
+  let toldNoon = false;
+  let toldGold = false;
+  let toldSunset = false;
 
-  const useWord = (input: InputState): string => (input.device === 'touch' ? 'Hold Light' : input.device === 'gamepad' ? 'Hold X' : 'Hold E');
-  const bestSlot = (): string => (endless ? 'bestEndless' : pace > 1 ? 'bestHard' : 'best');
-
-  const events: WispEvents = {
-    hurt(amount, fromX, fromZ) {
-      if (over || invulnerable > 0) return false;
-      health = Math.max(0, health - amount);
-      invulnerable = 1.2;
-      hurtFlash = 1;
-      channel = 0;
-      const d = Math.hypot(player.x - fromX, player.z - fromZ) || 1;
-      velocity.x += ((player.x - fromX) / d) * 7;
-      velocity.z += ((player.z - fromZ) / d) * 7;
-      if (!kit.reducedMotion) shake = Math.max(shake, 0.35);
-      particles.burst(player.x, 1, player.z, 14, 4, 0.5, 0.35, 2, 0.5, 0.3);
-      return true;
-    },
-    sound(name) { sound.play(name); },
-    shake(amount) { if (!kit.reducedMotion) shake = Math.max(shake, amount); },
-    summon(x, z) {
-      for (let i = 0; i < 2; i += 1) wisps.spawn('shade', x + (Math.random() - 0.5) * 6, z + (Math.random() - 0.5) * 6);
-    },
-    hollowFell() {
-      stage = 'leave';
-      score += Math.round(600 * pace);
-      world.setGate(true);
-      sound.play('gate');
-      sound.play('ignite');
-      kit.hud.say('The Hollow is gone and the gate is opening. Leave the garden.', 6);
-    },
+  const say = (moment: Moment, first = false): void => {
+    if (!first && sinceSaid < 8) return;
+    const line = words.pick(moment);
+    const seconds = 3 + line.length * 0.05;
+    kit.hud.say(`Bob Ross: ${line}`, seconds);
+    bob.speak(seconds * 0.8);
+    sound.play('hum');
+    sinceSaid = 0;
+    quietIn = 24 + Math.random() * 16;
   };
 
-  const pulseAt = (x: number, z: number, reach: number) => {
-    ring.position.set(x, 0.1, z);
-    ring.visible = true;
-    wave.position.set(x, 0.14, z);
-    wave.visible = true;
-    ringAge = 0;
-    ringReach = reach;
-    particles.burst(x, 1.1, z, 40, reach * 1.6, 0.6, 0.4, robot.flameColor.r * 2, robot.flameColor.g * 2, robot.flameColor.b * 2, 0.5);
-    const hit = wisps.pulse(x, z, reach, events);
-    score += Math.round((hit.shades * 25 + hit.stalkers * 60 + (hit.hollow ? 100 : 0)) * pace);
-    energy = Math.min(1, energy + (hit.shades + hit.stalkers) * 0.06);
-    if (hit.hollow) hollowWounds += 1;
+  const plain = (kind: Kind): string => (kind === 'tree' ? SEASONS[season].tree : PLAIN[kind]);
+
+  /** Bob Ross adds to his own picture as the hours go by. */
+  const paintHis = (): void => {
+    const want = playing || over ? Math.min(hisThings.length, 1 + Math.floor(day * 1.12 * hisThings.length)) : 15;
+    if (want === hisDone) return;
+    hisDone = want;
+    his.redraw(hisThings.slice(0, want), season, want / 12);
   };
 
-  const light = (index: number) => {
-    const b = world.braziers[index];
-    b.lit = true;
-    burn[index] = BURN_SECONDS;
-    lit = world.braziers.filter((x) => x.lit).length;
-    health = Math.min(1, health + damage);
-    energy = 1;
-    dashCharges = maxDash;
-    score += Math.round(150 * pace);
-    sound.play('ignite');
-    particles.burst(b.x, 2.2, b.z, 80, 7, 1.6, 0.2, 2.4, 1.1, 0.3, 2.5);
-    wisps.clearNear(b.x, b.z, 9);
-    if (!kit.reducedMotion) flash = Math.max(flash, 0.6);
-    if (endless) { kit.hud.say('Burning again. It will not last.', 3); return; }
-    const left = total - lit;
-    if (left === 0) {
-      stage = 'bell';
-      kit.hud.say('All six burn. Now ring the bell at the centre of the garden.', 6);
-    } else if (lit === 2) {
-      kit.hud.say(`Brazier lit. ${left} to go. Something faster is circling now.`, 5);
-    } else {
-      kit.hud.say(`Brazier lit. ${left} to go.`, 3.5);
-    }
-  };
-
-  const spawn = () => {
-    let interval = 9;
-    let most = 3;
-    let stalkers = 0;
-    if (stage === 'kindle') {
-      interval = 9 - (lit / total) * 5.5;
-      most = 2 + lit;
-      stalkers = lit >= 2 ? 0.2 + lit * 0.08 : 0;
-    } else if (stage === 'bell') { interval = 4; most = 8; stalkers = 0.4; }
-    else if (stage === 'toll') { interval = 1.7; most = 12; stalkers = 0.3; }
-    else if (stage === 'hollow') { interval = 6; most = 5; stalkers = 0.35; }
-    else if (stage === 'endless') { interval = Math.max(1.6, 8 - time / 40); most = Math.min(14, 3 + time / 25); stalkers = Math.min(0.5, time / 200); }
-    else return;
-    spawnIn = interval / pace;
-    if (wisps.alive >= most) return;
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 22 + Math.random() * 6;
-      const x = Math.max(-HALF + 2, Math.min(HALF - 2, player.x + Math.cos(a) * r));
-      const z = Math.max(-HALF + 2, Math.min(HALF - 2, player.z + Math.sin(a) * r));
-      if (Math.hypot(x - player.x, z - player.z) < 14) continue;
-      wisps.spawn(Math.random() < stalkers ? 'stalker' : 'shade', x, z);
-      return;
-    }
-  };
-
-  const placeCamera = (dt: number, snap: boolean) => {
-    scratch.set(player.x, 1.5, player.z);
-    if (snap) focus.copy(scratch); else focus.lerp(scratch, 1 - Math.exp(-dt * 10));
-    const distance = 7.2;
-    const flat = Math.cos(camPitch) * distance;
-    camera.position.set(focus.x + Math.sin(camYaw) * flat, focus.y + Math.sin(camPitch) * distance, focus.z + Math.cos(camYaw) * flat);
-    const edge = HALF - 0.9;
-    camera.position.x = Math.max(-edge, Math.min(edge, camera.position.x));
-    camera.position.z = Math.min(edge, camera.position.z);
-    if (Math.abs(camera.position.x) > 3.2 || world.gateOpen < 0.5) camera.position.z = Math.max(-edge, camera.position.z);
-    if (shake > 0.001) {
-      camera.position.x += (Math.random() - 0.5) * shake;
-      camera.position.y += (Math.random() - 0.5) * shake;
-      shake *= Math.max(0, 1 - dt * 7);
-    }
-    camera.lookAt(focus.x, focus.y + 1.0, focus.z);
-  };
-
-  const ambient = (dt: number) => {
-    world.braziers.forEach((b) => {
-      if (Math.hypot(b.x - camera.position.x, b.z - camera.position.z) > 60) return;
-      const rate = b.glow > 0.3 ? 16 : 0.7;
-      if (Math.random() < dt * rate) {
-        particles.emit({
-          x: b.x + (Math.random() - 0.5) * 0.8, y: 1.9, z: b.z + (Math.random() - 0.5) * 0.8,
-          vx: (Math.random() - 0.5) * 0.8, vy: 1 + Math.random() * 1.6, vz: (Math.random() - 0.5) * 0.8,
-          life: 1.4 + Math.random() * 1.6, size: 0.09 + Math.random() * 0.05, r: 2.4, g: 0.9 + Math.random() * 0.5, b: 0.2, lift: 0.8, drag: 0.3,
-        });
+  /** The three frames by the door hold the player's last pictures, newest first. */
+  const hangWall = (): void => {
+    const own = wallPictures();
+    wall.forEach((picture, i) => {
+      const saved = kit.store.get(`wall${i + 1}`);
+      if (typeof saved === 'string' && saved.length > 5) {
+        const kept = decode(saved);
+        picture.redraw(kept.things, kept.season, 1);
+      } else {
+        picture.redraw(own[i], i === 1 ? 'autumn' : 'summer', 1);
       }
     });
-    if (Math.random() < dt * 9) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 2 + Math.random() * 12;
-      particles.emit({ x: player.x + Math.cos(a) * r, y: 0.3 + Math.random() * 3, z: player.z + Math.sin(a) * r, vx: 0.3, vy: 0.05, vz: 0.1, life: 4, size: 0.09, r: 0.3, g: 0.36, b: 0.5 });
+    studio.setGallery(wall.map((picture) => picture.texture));
+  };
+
+  const showLoad = (): void => {
+    load.tone(tone);
+    studio.setPuddle(tone, load.total);
+    hand.wet(tone, load.clean ? 0 : 0.92);
+  };
+
+  const pickTool = (index: number): void => {
+    tool = (index + TOOLS.length) % TOOLS.length;
+    hand.hold(tool);
+    studio.setTool(tool);
+    sound.play('pick');
+  };
+
+  const wash = (): void => {
+    hand.shake();
+    if (load.clean) { sound.play('pick'); return; }
+    water.lerp(load.tone(tone), 0.22);
+    studio.setWater(water);
+    load.wash();
+    washes += 1;
+    score += 2;
+    sound.play('wash');
+    particles.burst(studio.jar.x, studio.jar.y + 0.1, studio.jar.z, kit.reducedMotion ? 6 : 26, 0.9, 0.7, 0.012, tone.clone().addScalar(0.15), -2.4);
+    showLoad();
+    if (washes === 1 || Math.random() < 0.3) say('wash');
+  };
+
+  const dip = (index: number): void => {
+    load.add(index);
+    everLoaded = true;
+    hand.stir();
+    showLoad();
+    sound.play('load');
+    const at = studio.paints[index];
+    particles.burst(at.x, at.y + 0.02, at.z, 6, 0.24, 0.4, 0.01, PIGMENTS[index].tone, -1);
+    if (load.kinds >= 2 && !mixes.has(load.key())) {
+      mixes.add(load.key());
+      score += 15;
+      if (load.kinds >= 4) say('mud'); else if (mixes.size === 1 || Math.random() < 0.3) say('mix');
+    }
+  };
+
+  const dab = (u: number, v: number): void => {
+    let kind = TOOLS[tool].kind;
+    if (kind === 'glow' && v < (0 - VIEW.low) / (VIEW.high - VIEW.low) - 0.015) kind = 'flowers';
+    if (load.clean) tone.set(plain(kind)); else load.tone(tone);
+    tone.offsetHSL((Math.random() - 0.5) * 0.014, 0, (Math.random() - 0.5) * 0.035);
+    hand.dab();
+    lastDab = 0;
+    dabU = u;
+    dabV = v;
+    sound.play(kind === 'mountain' ? 'knife' : 'dab');
+    const full = growth.count(kind) >= MOST[kind];
+    const near = growth.nearest(kind, u, v, full ? 9 : NEAR[kind]);
+    let thing: Thing;
+    if (near) {
+      growth.recoat(near, tone);
+      thing = near;
+      coats += 1;
+      score += 3;
+      if (coats === 1) say('coat');
+    } else {
+      thing = makeThing(kind, u, v, tone, isLeafy(tone));
+      growth.add(thing);
+      score += POINTS[kind];
+    }
+    mine.redraw(growth.things, season, growth.things.length / 20);
+    // Paint flies a little, and out in the valley the place it lands lights up.
+    studio.sheet.localToWorld(reachTo.set((u - 0.5) * SHEET.w, (v - 0.5) * SHEET.h, 0.02));
+    particles.burst(reachTo.x, reachTo.y, reachTo.z, 7, 0.3, 0.45, 0.012, tone, -1.4);
+    const p = thing.place;
+    if (kind !== 'glow') {
+      const far = Math.min(150, p.depth);
+      const scale = far / p.depth;
+      const lift = kind === 'cloud' ? 0 : p.size * 0.4;
+      particles.burst(p.x * scale, EYE_UP + (p.y + lift - EYE_UP) * scale, p.z * scale, kit.reducedMotion ? 6 : 22, far * 0.045, 1.5, far * 0.011, new THREE.Color(1.5, 1.15, 0.6).lerp(tone, 0.35), 0);
+    }
+    if (near) { sound.play('grow'); return; }
+    sound.play(kind === 'tree' || kind === 'flowers' ? 'grow' : kind === 'glow' ? 'sky' : kind);
+    const first = !firsts.has(kind);
+    firsts.add(kind);
+    if (first) score += 25;
+    const moment: Moment = kind === 'tree' ? (thing.leafy ? 'leafy' : growth.count('tree') > 5 ? 'grove' : 'tree') : kind === 'glow' ? 'sky' : kind;
+    if (first) say(moment, true); else if (Math.random() < 0.18) say(moment);
+  };
+
+  const act = (target: Target): void => {
+    if (target.spot === 'paint') dip(target.index);
+    else if (target.spot === 'brush') pickTool(target.index);
+    else if (target.spot === 'jar') wash();
+    else if (target.spot === 'acorn') {
+      const acorn = acorns[target.index];
+      acorn.back = 48;
+      acorn.model.visible = false;
+      carryAcorns += 1;
+      found += 1;
+      score += 5;
+      sound.play('acorn');
+      particles.burst(acorn.at.x, acorn.at.y, acorn.at.z, 8, 0.5, 0.6, 0.02, new THREE.Color(1, 0.7, 0.3), 0);
+    } else if (target.spot === 'squirrel') {
+      if (carryAcorns <= 0 || squirrel.eating) { sound.play('pick'); return; }
+      carryAcorns -= 1;
+      fed += 1;
+      score += 25;
+      squirrel.feed();
+      sound.play('squirrel');
+      say('squirrel', fed === 1);
+    } else if (target.spot === 'logs') {
+      if (carryLogs >= 2 || (target.index === 0 && logsLeft <= 0)) { sound.play('pick'); return; }
+      if (target.index === 0) { logsLeft -= 1; studio.setLogs(logsLeft); }
+      carryLogs += 1;
+      sound.play('pick');
+    } else if (target.spot === 'fire') {
+      if (carryLogs <= 0) return;
+      carryLogs -= 1;
+      tended += 1;
+      score += 20;
+      fire = 1.25;
+      sound.play('log');
+      for (let i = 0; i < 26; i += 1) {
+        const e = studio.embers();
+        particles.emit({ x: e.x, y: e.y, z: e.z, vx: (Math.random() - 0.2) * 0.5, vy: 0.7 + Math.random() * 1.2, vz: (Math.random() - 0.5) * 0.4, life: 1.4, size: 0.022, r: 2.4, g: 1, b: 0.25, lift: 0.3, drag: 0.5 });
+      }
+      say('fire', tended === 1);
+    } else if (target.spot === 'bob') {
+      visits += 1;
+      if (visits <= 3) score += 10;
+      say('visit', true);
+    }
+  };
+
+  const promptFor = (target: Target, input: InputState): string => {
+    const key = input.device === 'touch' ? 'Use' : input.device === 'gamepad' ? 'X' : 'E';
+    if (target.spot === 'canvas') return '';
+    if (target.spot === 'paint') return load.clean ? PIGMENTS[target.index].name : `Mix in ${PIGMENTS[target.index].name.toLowerCase()}`;
+    if (target.spot === 'brush') return `${TOOLS[target.index].name}: paints ${TOOLS[target.index].paints}`;
+    if (target.spot === 'jar') return load.clean ? 'The brush is clean' : 'Wash the brush';
+    if (target.spot === 'acorn') return `${key}: pick up the acorn`;
+    if (target.spot === 'squirrel') return squirrel.eating ? 'Busy with an acorn' : carryAcorns > 0 ? `${key}: feed the squirrel` : 'The squirrel would like an acorn';
+    if (target.spot === 'logs') return carryLogs >= 2 ? 'Your arms are full' : target.index === 0 && logsLeft === 0 ? 'More logs out on the deck' : `${key}: take a log`;
+    if (target.spot === 'fire') return carryLogs > 0 ? `${key}: put a log on the fire` : fire < 0.45 ? 'The fire could use a log' : 'A good warm fire';
+    if (target.spot === 'bob') return `${key}: talk with Bob Ross`;
+    if (closing) return 'Your painting goes up at sunset';
+    return growth.things.length > 0 ? `Hold ${key}: hang your painting and end the day` : 'Your painting will hang here tonight';
+  };
+
+  /** A next thing to try. Only ever a suggestion. */
+  const suggestion = (): string => {
+    const painted = growth.things.length;
+    if (closing || day > 0.93) return 'Sunset. A few last touches';
+    if (painted === 0) return everLoaded ? `Dab your canvas to paint ${TOOLS[tool].paints}` : 'Touch the brush to a colour';
+    if (painted < 3) return 'Dab again. Watch the window';
+    if (!firsts.has('mountain')) return 'Take the palette knife. Paint a mountain';
+    if (!firsts.has('cloud')) return 'Take the round brush. Paint clouds';
+    if (!firsts.has('cabin')) return 'Take the liner brush. Paint a little cabin';
+    if (fed === 0) return carryAcorns > 0 ? 'Feed the squirrel on the sill' : 'Find an acorn for the squirrel';
+    if (!firsts.has('glow') && !firsts.has('flowers')) return 'Brush colour into the sky';
+    if (fire < 0.4) return carryLogs > 0 ? 'Put the log on the fire' : 'The fire is low. Fetch a log';
+    if (mixes.size < 3) return 'Mix a colour of your own';
+    if (!sawLake) return 'Walk down to the lake';
+    return 'Paint whatever you like';
+  };
+
+  /** What the ring in the middle of the view is resting on. */
+  const aimed = (): { target: Target | null; u: number; v: number } => {
+    camera.updateMatrixWorld(true);
+    ray.setFromCamera(middle, camera);
+    const hit = ray.intersectObject(studio.sheet, false)[0];
+    const canvasFar = hit && hit.distance < 3.4 ? hit.distance : Infinity;
+    let best: Target | null = null;
+    let least = 1;
+    for (const target of targets) {
+      if (target.spot === 'acorn' && acorns[target.index].back > 0) continue;
+      if (target.spot === 'brush' && target.index === tool) continue;
+      offset.copy(target.at).sub(ray.ray.origin);
+      const along = offset.dot(ray.ray.direction);
+      if (along < 0.1 || along > canvasFar || offset.length() > target.reach) continue;
+      const off = Math.sqrt(Math.max(0, offset.lengthSq() - along * along)) / (target.radius + along * 0.012);
+      if (off < least) { least = off; best = target; }
+    }
+    if (best) return { target: best, u: 0, v: 0 };
+    if (hit && canvasFar < Infinity && hit.uv) return { target: { spot: 'canvas', index: 0, at: hit.point, reach: 3.4, radius: 1 }, u: hit.uv.x, v: hit.uv.y };
+    return { target: null, u: 0, v: 0 };
+  };
+
+  const isInside = (): boolean => player.x > -5.7 && player.x < 5.6 && Math.abs(player.z) < 4.1;
+
+  const collide = (): void => {
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (const b of studio.blocks) {
+        const nx = clamp(player.x, b.x0, b.x1);
+        const nz = clamp(player.z, b.z0, b.z1);
+        const dx = player.x - nx;
+        const dz = player.z - nz;
+        const d = Math.hypot(dx, dz);
+        if (d >= RADIUS) continue;
+        if (d > 0.0001) { player.x = nx + (dx / d) * RADIUS; player.z = nz + (dz / d) * RADIUS; continue; }
+        // Inside the block: leave by the nearest side.
+        const out = [player.x - b.x0, b.x1 - player.x, player.z - b.z0, b.z1 - player.z];
+        const side = out.indexOf(Math.min(...out));
+        if (side === 0) player.x = b.x0 - RADIUS;
+        else if (side === 1) player.x = b.x1 + RADIUS;
+        else if (side === 2) player.z = b.z0 - RADIUS;
+        else player.z = b.z1 + RADIUS;
+      }
+    }
+    const onDeck = player.x >= DECK.x0 - 0.2 && player.x < DECK.x1 + 0.2 && player.z > DECK.z0 - 1.9 && player.z < DECK.z1 + 0.2;
+    if (!isInside() && !onDeck) { valley.keepIn(player); growth.resolve(player, RADIUS); }
+  };
+
+  /** Everything that lives whether or not a day is being played. */
+  const animate = (dt: number): void => {
+    clock += dt;
+    const light = setDay(day);
+    fog.color.copy(light.horizon);
+    fog.density = light.fog;
+    sun.color.copy(light.sun);
+    sun.intensity = light.strength;
+    air.color.copy(light.zenith).lerp(new THREE.Color(1, 1, 1), 0.35);
+    air.intensity = light.fill * 1.15;
+    back.intensity = light.fill * 1.05;
+    scene.environmentIntensity = 0.24 + light.fill * 0.34;
+    // Shadows stay round the cabin, and follow a walker out into the meadow.
+    const away = playing && Math.hypot(player.x, player.z) > 14;
+    sun.target.position.set(away ? player.x : 1, away ? player.y : 0.5, away ? player.z : -0.5);
+    sun.position.copy(sun.target.position).addScaledVector(skyUniforms.uSun.value, 55);
+    fire = Math.max(0.22, fire - dt / 170);
+    const warm = clamp(fire, 0, 1);
+    const moved = studio.update(dt, clock, light, warm, playing ? player : nowhere);
+    if (moved.door && playing) sound.play('door');
+    bob.update(dt, clock, camera.position);
+    squirrel.update(dt, clock, playing ? player : nowhere, carryAcorns > 0, kit.reducedMotion);
+    valley.update(dt, clock, light, camera);
+    growth.update(dt, clock, light, kit.reducedMotion);
+    paintHis();
+    if (Math.random() < dt * (2 + warm * 6)) {
+      const e = studio.embers();
+      particles.emit({ x: e.x, y: e.y, z: e.z, vx: 0.05, vy: 0.5 + Math.random() * 0.6, vz: (Math.random() - 0.5) * 0.2, life: 1.2, size: 0.016, r: 2.2, g: 0.9, b: 0.25, lift: 0.2 });
     }
     if (Math.random() < dt * 5) {
-      particles.emit({
-        x: lanternAt.x + (Math.random() - 0.5) * 0.2, y: lanternAt.y, z: lanternAt.z + (Math.random() - 0.5) * 0.2,
-        vx: 0, vy: 0.5, vz: 0, life: 1.2, size: 0.1, r: robot.flameColor.r * 1.6, g: robot.flameColor.g * 1.6, b: robot.flameColor.b * 1.6, lift: 0.4,
-      });
+      const mote = 0.12 + light.dusk * 0.1;
+      particles.emit({ x: (Math.random() - 0.5) * 6, y: 0.5 + Math.random() * 2.1, z: -3.6 + Math.random() * 4.4, vx: 0.02, vy: -0.012, vz: 0.03, life: 7, size: 0.012, r: mote * 1.4, g: mote * 1.15, b: mote * 0.8 });
     }
+    kit.renderer.getDrawingBufferSize(buffer);
+    particles.update(dt, buffer.y, camera.fov);
+    const inside = !playing || isInside();
+    sound.update(dt, { fire: warm * (inside ? 1 : 0.05), outdoors: inside ? 0 : 1, water: inside ? 0 : smooth(-30, -76, player.z), dusk: light.dusk });
+    hand.root.visible = playing && finale < 0;
   };
 
-  /** Everything that moves whether or not a run is being played. */
-  const animate = (dt: number, speed: number, channeling: boolean) => {
-    clock += dt;
-    robot.group.position.set(player.x, 0, player.z);
-    robot.group.rotation.y = facing;
-    robot.update(dt, { time: clock, speed, surge: ((speed - lastSpeed) / Math.max(dt, 0.001)) * 0.05, dashing: dashTimer > 0, channeling, hurt: hurtFlash });
-    lastSpeed = speed;
-    robot.group.updateMatrixWorld(true);
-    robot.lantern.getWorldPosition(lanternAt);
-    // The light sits a little ahead of the lantern, clear of the crook, so nothing next to it burns out white.
-    world.lanternLight.position.set(lanternAt.x + Math.sin(facing) * 0.4, lanternAt.y + 0.12, lanternAt.z + Math.cos(facing) * 0.4);
-    flash = Math.max(0, flash - dt * 2.4);
-    const flicker = 0.92 + Math.sin(clock * 13) * 0.04 + Math.sin(clock * 29) * 0.04;
-    // The lantern gutters when the robot has fallen.
-    const fallen = over && health <= 0;
-    lanternDim += ((fallen ? 0.12 : 1) - lanternDim) * Math.min(1, dt * 3);
-    world.lanternLight.intensity = (58 + flash * 220) * flicker * lanternDim;
-    robot.group.visible = !(invulnerable > 0 && !over && !kit.reducedMotion && Math.floor(clock * 14) % 2 === 0 && dashTimer <= 0);
-    if (ringAge < 1) {
-      ringAge = Math.min(1, ringAge + dt * 2.6);
-      const eased = 1 - Math.pow(1 - ringAge, 3);
-      ring.scale.setScalar(0.4 + eased * (ringReach - 0.4));
-      ringMaterial.opacity = (1 - ringAge) * 0.9;
-      wave.scale.setScalar(0.6 + eased * ringReach * 1.25);
-      waveMaterial.opacity = (1 - ringAge) * (kit.reducedMotion ? 0.15 : 0.3);
-      if (ringAge >= 1) { ring.visible = false; wave.visible = false; }
+  const place = (x: number, y: number, z: number, lookX: number, lookY: number, lookZ: number): void => {
+    camera.position.set(x, y, z);
+    camera.lookAt(lookX, lookY, lookZ);
+  };
+
+  /** The end of the day: the picture over the fire. */
+  const wallView = (): void => {
+    const wide = camera.aspect > 1.1;
+    const sway = kit.reducedMotion ? 0 : Math.sin(clock * 0.16) * 0.12;
+    place(-1.55 + (wide ? 0 : 0.7), 1.78, 1.4 + sway, studio.hook.x, wide ? 2.05 : 1.62, studio.hook.z + (wide ? 0.85 : 0));
+  };
+
+  const finish = (): void => {
+    over = true;
+    playing = false;
+    const n = growth.things.length;
+    if (n > 0) {
+      for (let i = 3; i > 1; i -= 1) {
+        const older = kit.store.get(`wall${i - 1}`);
+        if (typeof older === 'string') kit.store.set(`wall${i}`, older);
+      }
+      kit.store.set('wall1', encode(growth.things, season));
     }
-    ambient(dt);
-    world.update(dt, clock, focus, camera);
-    kit.renderer.getDrawingBufferSize(viewSize);
-    particles.update(dt, viewSize.y, camera.fov);
+    kit.end({
+      won: true,
+      title: n > 0 ? 'Your painting is on the wall' : 'A quiet day in the cabin',
+      reason: n > 0 ? 'The sun is down, the fire is warm, and everything you painted is still standing in the valley.' : 'The sun is down and the fire is warm. The canvas will be there tomorrow.',
+      results: [
+        { label: 'Trees', value: String(growth.count('tree')) },
+        { label: 'Clouds', value: String(growth.count('cloud')) },
+        { label: 'Mountains', value: String(growth.count('mountain')) },
+        { label: 'Little cabins', value: String(growth.count('cabin')) },
+        { label: 'Colours mixed', value: String(mixes.size) },
+        { label: 'Squirrel fed', value: fed === 0 ? 'Not today' : fed === 1 ? 'Once' : fed === 2 ? 'Twice' : `${fed} times` },
+      ],
+    });
   };
 
-  const nearestFire = (): number => {
-    let best = 0;
-    for (const b of world.braziers) if (b.glow > 0.2) best = Math.max(best, b.glow * Math.max(0, 1 - Math.hypot(b.x - player.x, b.z - player.z) / 26));
-    return best;
-  };
-
-  // ---- drawing, with a soft glow on everything bright ----------------------
+  // ---- drawing, with a soft glow on everything bright ------------------------
   let composer: EffectComposer | null = null;
   const sized = new THREE.Vector2();
   let composedAt = '';
-  const render = (renderer: THREE.WebGLRenderer) => {
+  const render = (renderer: THREE.WebGLRenderer): void => {
     if (kit.quality === 'low') { renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(sized);
     if (!composer) {
       const target = new THREE.WebGLRenderTarget(sized.x, sized.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 0 });
       composer = new EffectComposer(renderer, target);
       composer.addPass(new RenderPass(scene, camera));
-      composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.5, 0.7, 1.0));
+      composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.26, 0.6, 1.0));
       composer.addPass(new OutputPass());
     }
     const key = `${sized.x}x${sized.y}`;
@@ -318,307 +526,220 @@ function setup(kit: Kit): Game {
     composer.render();
   };
 
+  /** The valley behind the title, painted already. */
+  const demo = (): void => {
+    growth.clear();
+    for (const thing of bobsPicture()) growth.add(thing, true);
+    mine.redraw(growth.things.slice(0, 13), season, 0.7);
+  };
+
   const game: Game = {
     scene,
     camera,
     render,
     start(options: RunOptions) {
-      ringMaterial.color.copy(robot.flameColor);
-      waveMaterial.color.copy(robot.flameColor);
-      endless = options.mode === 'endless';
-      const hard = options.difficulty === 'hard';
-      pace = hard ? 1.2 : 1;
-      damage = hard ? 0.34 : 0.25;
-      stage = endless ? 'endless' : 'kindle';
+      season = seasonOf(options.season ?? '');
+      dayLength = options.day === 'long' ? 600 : 300;
+      day = 0; time = 0; score = 0; over = false; closing = false; finale = -1; hungSound = false; hold = 0;
+      fire = 0.85; logsLeft = 5; carryLogs = 0; carryAcorns = 0; found = 0; fed = 0; tended = 0; washes = 0; coats = 0; visits = 0; outside = 0;
+      sawLake = false; everLoaded = false; lastDab = 9; dabU = -1; dabV = -1; hisDone = -1;
+      toldNoon = false; toldGold = false; toldSunset = false;
+      firsts.clear();
+      mixes.clear();
+      load.wash();
+      water.set(0xb9ced2);
+      studio.setWater(water);
+      studio.setLogs(logsLeft);
+      studio.hang(0);
+      growth.clear();
+      growth.setSnow(SEASONS[season].snow);
+      valley.dress(season);
+      mine.redraw([], season, 0);
+      hangWall();
+      for (const acorn of acorns) { acorn.back = 0; acorn.model.visible = true; }
+      particles.clear();
       player.set(START.x, 0, START.z);
       velocity.set(0, 0, 0);
-      facing = Math.PI;
-      camYaw = 0;
-      camPitch = 0.26;
-      time = 0; score = 0; progress = 0; health = 1; invulnerable = 0; hurtFlash = 0; energy = 1; flash = 0;
-      dashCharges = maxDash; dashTimer = 0; dashRefill = 0;
-      lit = 0; channel = 0; channelTarget = -2; promptFor = -2; spawnIn = 5; tollsDone = 0; tollIn = 0; hollowWounds = 0;
-      over = false;
-      started = true;
-      burn.fill(0);
-      world.reset();
-      wisps.clearAll();
-      if (!endless) for (const b of world.braziers) wisps.guard(b.x, b.z, hard ? 4 : 3);
-      particles.clear();
-      ring.visible = false;
-      wave.visible = false;
-      sound.channel(0);
-      placeCamera(0, true);
-      const best = Number(kit.store.get(bestSlot())) || 0;
-      kit.hud.say(endless
-        ? 'Braziers burn out in this mode. Keep as many alight as you can.'
-        : `The garden has gone dark. Light the six braziers.${best > 0 ? ` Best so far: ${best}.` : ''}`, 6);
+      yaw = START.yaw;
+      pitch = START.pitch;
+      begun = 0;
+      eye = EYE_UP;
+      tool = 0;
+      hand.hold(0);
+      studio.setTool(0);
+      showLoad();
+      veil.visible = false;
+      playing = true;
+      say('hello', true);
     },
     update(dt: number, input: InputState) {
       time += dt;
-      invulnerable = Math.max(0, invulnerable - dt);
-      hurtFlash = Math.max(0, hurtFlash - dt * 2.5);
-      energy = Math.min(1, energy + (PULSE_RATE * dt) / (pace > 1 ? 1.15 : 1));
+      sinceSaid += dt;
+      lastDab += dt;
 
-      // Look and move.
-      camYaw -= input.look.x;
-      camPitch = Math.max(0.06, Math.min(1.25, camPitch - input.look.y));
-      let wantX = -Math.sin(camYaw) * input.move.y + Math.cos(camYaw) * input.move.x;
-      let wantZ = -Math.cos(camYaw) * input.move.y - Math.sin(camYaw) * input.move.x;
-      const want = Math.hypot(wantX, wantZ);
+      if (finale >= 0) {
+        // The picture goes up on the wall while the last light leaves the window.
+        const before = finale;
+        finale += dt;
+        veil.visible = finale < 1.4;
+        veilLook.opacity = finale < 0.6 ? smooth(0, 0.6, finale) : 1 - smooth(0.7, 1.4, finale);
+        if (before < 0.65 && finale >= 0.65) { player.set(-1.3, 0, 1.4); fire = Math.max(fire, 0.75); }
+        if (finale >= 0.65) wallView();
+        studio.hang(clamp((finale - 1.3) / 2.6, 0.001, 1));
+        if (finale > 3.8 && !hungSound) { hungSound = true; sound.play('hang'); say('hang', true); }
+        animate(dt);
+        clearOverlay(kit.hud.canvas);
+        kit.hud.objective('');
+        if (finale >= FINALE_SECONDS) finish();
+        return;
+      }
+      day = Math.min(1, day + dt / (closing ? 32 : dayLength));
 
-      // What can be lit from here.
-      let target = -2;
-      if (stage === 'kindle' || stage === 'endless') {
-        let nearest = 3.1;
-        for (let i = 0; i < world.braziers.length; i += 1) {
-          const b = world.braziers[i];
-          const d = Math.hypot(b.x - player.x, b.z - player.z);
-          if (!b.lit && d < nearest) { nearest = d; target = i; }
-        }
-      } else if (stage === 'bell' && Math.hypot(player.x, player.z) < 4.6) {
-        target = -1;
+      // Look and walk.
+      begun += dt;
+      if (begun > 0.25) {
+        yaw -= input.look.x;
+        pitch = clamp(pitch + input.look.y, -1.25, 1.2);
       }
-      if (target !== channelTarget) { channelTarget = target; channel = 0; }
-      if (target !== -2 && target !== promptFor) {
-        kit.hud.say(target === -1 ? `${useWord(input)} to ring the bell` : `${useWord(input)} to light the brazier`, 2.5);
-      }
-      promptFor = target;
-      const need = target === -1 ? BELL_SECONDS : LIGHT_SECONDS;
-      const channeling = target !== -2 && input.held('use');
-      if (channeling) {
-        channel += dt;
-        wantX *= 0.25;
-        wantZ *= 0.25;
-        if (Math.random() < dt * 30) {
-          const tx = target === -1 ? 0 : world.braziers[target].x;
-          const tz = target === -1 ? 0 : world.braziers[target].z;
-          const t = Math.random();
-          particles.emit({ x: lanternAt.x + (tx - lanternAt.x) * t, y: lanternAt.y + (2 - lanternAt.y) * t, z: lanternAt.z + (tz - lanternAt.z) * t, vx: 0, vy: 0.8, vz: 0, life: 0.5, size: 0.14, r: 2, g: 1.2, b: 0.5 });
-        }
-        if (channel >= need) {
-          channel = 0;
-          if (target === -1) {
-            stage = 'toll';
-            tollsDone = 0;
-            tollIn = 0;
-            score += Math.round(200 * pace);
-            kit.hud.say('The bell is waking. Stay close to it until the sixth toll.', 6);
-          } else {
-            light(target);
-          }
-        }
-      } else {
-        channel = Math.max(0, channel - dt * 2);
-      }
-      sound.channel(channeling ? channel / need + 0.01 : 0);
-
-      // Dash.
-      if (dashCharges < maxDash) {
-        dashRefill += dt;
-        if (dashRefill >= DASH_RECHARGE) { dashRefill = 0; dashCharges += 1; sound.play('ready'); }
-      } else {
-        dashRefill = 0;
-      }
-      if (input.pressed('dash') && dashCharges > 0 && dashTimer <= 0) {
-        dashCharges -= 1;
-        dashTimer = DASH_TIME;
-        if (want > 0.2) dashDirection.set(wantX / want, 0, wantZ / want); else dashDirection.set(Math.sin(facing), 0, Math.cos(facing));
-        invulnerable = Math.max(invulnerable, 0.38);
-        channel = 0;
-        sound.play('dash');
-      }
-      if (dashTimer > 0) {
-        dashTimer -= dt;
-        velocity.copy(dashDirection).multiplyScalar(DASH_SPEED);
-        for (let i = 0; i < 3; i += 1) {
-          particles.emit({ x: player.x + (Math.random() - 0.5) * 0.5, y: 0.4 + Math.random() * 1.1, z: player.z + (Math.random() - 0.5) * 0.5, vx: 0, vy: 0.2, vz: 0, life: 0.45, size: 0.3, r: robot.flameColor.r, g: robot.flameColor.g, b: robot.flameColor.b });
-        }
-      } else {
-        const ease = Math.min(1, dt * 12);
-        velocity.x += (wantX * SPEED - velocity.x) * ease;
-        velocity.z += (wantZ * SPEED - velocity.z) * ease;
-      }
+      const pace = isInside() ? 2.2 : 3.6;
+      const goX = (-Math.sin(yaw) * input.move.y + Math.cos(yaw) * input.move.x) * pace;
+      const goZ = (-Math.cos(yaw) * input.move.y - Math.sin(yaw) * input.move.x) * pace;
+      const ease = 1 - Math.exp(-dt * 9);
+      velocity.x += (goX - velocity.x) * ease;
+      velocity.z += (goZ - velocity.z) * ease;
       player.x += velocity.x * dt;
       player.z += velocity.z * dt;
-      world.resolve(player, RADIUS);
+      collide();
+      const inside = isInside();
       const speed = Math.hypot(velocity.x, velocity.z);
-      if (speed > 0.4) {
-        let turn = Math.atan2(velocity.x, velocity.z) - facing;
-        while (turn > Math.PI) turn -= Math.PI * 2;
-        while (turn < -Math.PI) turn += Math.PI * 2;
-        facing += turn * Math.min(1, dt * 12);
+      const ground = floorAt(player.x, player.z);
+      eye += (ground + EYE_UP - eye) * Math.min(1, dt * 11);
+      player.y = ground;
+      stride += speed * dt;
+      const step = inside ? 0.72 : 0.95;
+      if (stride > step) {
+        stride -= step;
+        const onJetty = player.z < JETTY.near && ground > LAKE_Y + 0.4;
+        const onDeck = !inside && player.x > DECK.x0 - 0.2 && player.x < DECK.x1 && player.z > DECK.z0 - 1.6 && player.z < DECK.z1;
+        sound.play(inside ? 'step' : onJetty || onDeck ? 'plank' : 'grass');
+      }
+      const bobbing = kit.reducedMotion ? 0 : Math.sin((stride / step) * Math.PI) * 0.014 * Math.min(1, speed / 2);
+      camera.position.set(player.x, eye + bobbing, player.z);
+      camera.rotation.set(pitch, yaw, 0);
+
+      // Hands.
+      const aim = aimed();
+      const target = aim.target;
+      const using = input.pressed('use') || input.pressed('primary');
+      if (target?.spot === 'canvas') {
+        const moved = Math.hypot((aim.u - dabU) * 1.5, aim.v - dabV);
+        if ((using && lastDab > 0.08) || (input.held('primary') && lastDab > 0.17 && moved > 0.034)) dab(aim.u, aim.v);
+      } else if (target?.spot === 'hook') {
+        if (growth.things.length > 0 && !closing && (input.held('use') || input.held('primary'))) {
+          hold += dt / HOLD_SECONDS;
+          if (hold >= 1) { hold = 0; closing = true; day = Math.max(day, 0.76); }
+        } else hold = 0;
+      } else if (target && using) act(target);
+      else if (using) hand.dab();
+      if (target?.spot !== 'hook') hold = 0;
+      if (input.pressed('secondary')) pickTool(tool + 1);
+      if (input.pressed('dash')) wash();
+
+      // Acorns fall again after a while.
+      for (const acorn of acorns) {
+        if (acorn.back <= 0) continue;
+        acorn.back -= dt;
+        if (acorn.back <= 0) acorn.model.visible = true;
       }
 
-      // Pulse.
-      if (input.pressed('primary')) {
-        if (energy >= PULSE_COST) {
-          energy -= PULSE_COST;
-          flash = kit.reducedMotion ? 0.25 : 1;
-          sound.play('pulse');
-          pulseAt(player.x, player.z, pulseRange);
-        } else {
-          sound.play('empty');
-        }
+      // The hours, and what Bob Ross makes of them.
+      if (!inside && player.x > DECK.x0) {
+        if (outside === 0) { say('outside', true); score += 10; }
+        outside += dt;
+        if (!sawLake && player.z < JETTY.near) { sawLake = true; score += 30; say('lake', true); }
       }
+      if (day > 0.3 && !toldNoon) { toldNoon = true; say('noon'); }
+      if (day > 0.74 && !toldGold) { toldGold = true; say('gold', true); }
+      if (day > 0.93 && !toldSunset) { toldSunset = true; say('sunset', true); }
+      quietIn -= dt;
+      if (quietIn <= 0) say(growth.things.length === 0 && time < 90 ? 'hint' : 'quiet');
 
-      // The stages of the run.
-      if (stage === 'toll') {
-        tollIn -= dt;
-        if (tollIn <= 0) {
-          tollsDone += 1;
-          tollIn = TOLL_GAP;
-          world.toll();
-          sound.play('bell');
-          pulseAt(0, 0, 11);
-          events.shake(0.15);
-          if (tollsDone >= TOLLS) {
-            stage = 'hollow';
-            wisps.summonHollow(0, -HALF + 8, pace > 1 ? 8 : 6);
-            hollowWounds = 0;
-            sound.play('rumble');
-            kit.hud.say('The Hollow has come to the north gate. Pulse it when it is close, and dash clear of its ring.', 7);
-          }
-        }
-      } else if (stage === 'leave') {
-        if (player.z < -HALF - 1.3) {
-          score += Math.round((400 + Math.max(0, 420 - time) * 2 + health * 200) * pace);
-          progress = 1;
-          over = true;
-          sound.play('win');
-          kit.store.set(bestSlot(), Math.max(Math.floor(score), Number(kit.store.get(bestSlot())) || 0));
-          kit.end({
-            won: true,
-            title: 'The garden is lit',
-            reason: 'Six braziers burning, the bell rung, the Hollow broken, and you walked out by the north gate.',
-            results: [{ label: 'Time', value: `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}` }, { label: 'Braziers lit', value: `${lit} of 6` }, { label: 'Tolls outlasted', value: String(tollsDone) }],
-          });
-          return;
-        }
-      } else if (stage === 'endless') {
-        for (let i = 0; i < world.braziers.length; i += 1) {
-          const b = world.braziers[i];
-          if (!b.lit) continue;
-          burn[i] -= dt;
-          if (burn[i] <= 0) { b.lit = false; lit = world.braziers.filter((x) => x.lit).length; kit.hud.say('A brazier has burned out.', 3); }
-        }
-        score += lit * dt * 12 * pace;
-      }
-      spawnIn -= dt;
-      if (spawnIn <= 0) spawn();
-      wisps.update(dt, clock, player.x, player.z, pace, damage, events);
+      const toward = target && (target.spot === 'canvas' || target.spot === 'paint' || target.spot === 'jar') ? camera.worldToLocal(reachTo.copy(target.at)) : null;
+      hand.update(dt, clock, toward, Math.min(1, speed / 2.4), camera.aspect < 0.8 ? 0.5 : 1, kit.reducedMotion);
+      animate(dt);
 
-      // Progress never goes down.
-      let now = 0;
-      if (endless) now = 1 - Math.exp(-time / 240);
-      else if (stage === 'kindle') now = (lit / total) * 0.6;
-      else if (stage === 'bell') now = 0.6;
-      else if (stage === 'toll') now = 0.62 + (tollsDone / TOLLS) * 0.13;
-      else if (stage === 'hollow') now = 0.75 + Math.min(1, hollowWounds / Math.max(1, wisps.hollow.maxHp)) * 0.15;
-      else now = 0.9 + Math.min(0.09, (Math.max(0, -player.z - 20) / (HALF - 20)) * 0.09);
-      progress = Math.max(progress, now);
-
-      placeCamera(dt, false);
-      animate(dt, Math.min(1, speed / SPEED), channeling);
-
-      // Sound and the HUD.
-      let danger = 0;
-      if (wisps.hollow.active && !wisps.hollow.dying) danger = Math.max(0, 1 - Math.hypot(wisps.hollow.x - player.x, wisps.hollow.z - player.z) / 18);
-      sound.update(dt, { warmth: world.warmth, speed: Math.min(1, speed / SPEED), fire: nearestFire(), danger });
-
+      // Read-outs.
       const hud = kit.hud;
-      if (stage === 'kindle') hud.objective(`Light the braziers: ${lit} of ${total}`);
-      else if (stage === 'bell') hud.objective('Ring the bell at the centre of the garden');
-      else if (stage === 'toll') hud.objective(`Stay by the bell: toll ${tollsDone} of ${TOLLS}`);
-      else if (stage === 'hollow') hud.objective('Drive off the Hollow at the north gate');
-      else if (stage === 'leave') hud.objective('Leave through the north gate');
-      else hud.objective(`Keep the braziers burning: ${lit} alight`);
-      hud.meter('health', 'Casing', health);
-      hud.meter('pulse', 'Pulse', energy);
-      hud.meter('hollow', 'The Hollow', wisps.hollow.active && !wisps.hollow.dying ? wisps.hollow.hp / wisps.hollow.maxHp : null);
-      hud.counter('dash', 'Dash', String(dashCharges));
-      hud.counter('lit', 'Braziers', `${lit} / ${total}`);
-      hud.counter('score', 'Score', String(Math.floor(score)));
+      hud.objective(suggestion());
+      hud.meter('day', 'Daylight', 1 - day);
+      hud.counter('painted', 'Painted', String(growth.things.length));
+      hud.counter('acorns', 'Acorns', String(carryAcorns));
+      hud.counter('logs', 'Logs', carryLogs > 0 ? String(carryLogs) : null);
+      load.tone(tone);
+      const total = Math.max(0.001, load.total);
+      drawOverlay(hud.canvas, hud.layout(), {
+        prompt: target ? promptFor(target, input) : '',
+        hold,
+        live: target !== null,
+        wet: target?.spot === 'canvas' ? (load.clean ? plain(TOOLS[tool].kind) : css(tone, 0, 0.95)) : '',
+        tool: TOOLS[tool].name,
+        paints: `Paints ${TOOLS[tool].paints}`,
+        mix: load.clean ? 'rgba(232, 218, 188, 1)' : css(tone, 0, 1),
+        parts: load.parts.map((part, i) => ({ tone: css(PIGMENTS[i].tone, 0, 1), share: part / total })).filter((part) => part.share > 0.02),
+      });
 
-      const markers: Marker[] = [];
-      if (stage === 'kindle' || stage === 'endless') {
-        for (const b of world.braziers) if (!b.lit) markers.push({ x: b.x, y: 3.2, z: b.z, color: 'rgba(255, 176, 87, 0.95)' });
-      } else if (stage === 'bell' || stage === 'toll') {
-        markers.push({ x: 0, y: 7.6, z: 0, color: 'rgba(255, 224, 150, 0.95)', urgent: stage === 'bell' });
-      } else if (stage === 'hollow') {
-        markers.push({ x: wisps.hollow.x, y: 7.5, z: wisps.hollow.z, color: 'rgba(190, 150, 255, 0.95)', urgent: true });
-      } else {
-        markers.push({ x: 0, y: 5, z: -HALF - 1, color: 'rgba(170, 205, 255, 0.95)', urgent: true });
-      }
-      let ringAt: { x: number; y: number; z: number; progress: number } | null = null;
-      if (target !== -2 && channel > 0) {
-        ringAt = target === -1
-          ? { x: 0, y: 4, z: 0, progress: channel / BELL_SECONDS }
-          : { x: world.braziers[target].x, y: 3.2, z: world.braziers[target].z, progress: channel / LIGHT_SECONDS };
-      }
-      drawOverlay(hud.canvas, hud.layout(), { camera, markers, playerX: player.x, playerZ: player.z, health, hurt: hurtFlash, channel: ringAt, reducedMotion: kit.reducedMotion, time: clock });
-
-      if (health <= 0 && !over) {
-        over = true;
-        sound.play('lose');
-        sound.channel(0);
-        particles.burst(player.x, 1, player.z, 50, 5, 1.2, 0.4, 2, 0.7, 0.3, 1);
-        kit.store.set(bestSlot(), Math.max(Math.floor(score), Number(kit.store.get(bestSlot())) || 0));
-        const where: Record<Stage, string> = {
-          kindle: 'Your casing failed before every brazier was lit.',
-          bell: 'Your casing failed on the way to the bell.',
-          toll: 'Your casing failed while the bell was still tolling.',
-          hollow: 'The Hollow put your lantern out.',
-          leave: 'Your casing failed within sight of the gate.',
-          endless: 'The night ran longer than your lantern.',
-        };
-        kit.end({
-          won: false,
-          title: 'The dark closed in',
-          reason: where[stage],
-          results: endless
-            ? [{ label: 'Time held', value: `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}` }, { label: 'Braziers lit', value: String(lit) }]
-            : [{ label: 'Time', value: `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}` }, { label: 'Braziers lit', value: `${lit} of 6` }, { label: 'Tolls outlasted', value: String(tollsDone) }],
-        });
-      }
+      if (day >= 1) { finale = 0; closing = false; }
     },
     idle(dt: number) {
-      // Title and end screens: the garden stays alive and the camera circles.
-      // No circling after a win: the robot is in the gateway and the camera would pass through its walls.
-      if (!(over && progress >= 1)) camYaw += dt * (started ? 0.12 : 0.07);
-      hurtFlash = Math.max(0, hurtFlash - dt * 2.5);
-      velocity.set(0, 0, 0);
-      dashTimer = 0;
-      placeCamera(dt, false);
-      animate(dt, 0, false);
-      wisps.hover(clock);
-      sound.update(dt, { warmth: world.warmth, speed: 0, fire: nearestFire(), danger: 0 });
-      sound.channel(0);
+      if (over) {
+        wallView();
+      } else {
+        // The title: the painted canvas, the valley and Bob Ross beyond it.
+        if (playing) { playing = false; finale = -1; day = 0.36; studio.hang(0); demo(); }
+        const t = kit.reducedMotion ? 0 : Math.sin(clock * 0.09);
+        if (camera.aspect > 1.1) place(0.25 + t * 0.35, 1.72, 2.35, 0.75 + t * 0.12, 1.42, -3);
+        else place(1.5 + t * 0.2, 1.66, 1.9, 2.0 + t * 0.1, 0.9, -3);
+      }
+      veil.visible = false;
+      animate(dt);
       clearOverlay(kit.hud.canvas);
+    },
+    resize(width: number, height: number) {
+      const aspect = width / Math.max(1, height);
+      camera.fov = aspect < 0.8 ? 76 : aspect < 1.25 ? 68 : 60;
+      camera.updateProjectionMatrix();
     },
     snapshot() {
       return {
         score: Math.max(0, Math.floor(score)),
-        progress,
-        health,
-        stats: { dashCharges: maxDash, pulseRange, hitsToFall: Math.round(1 / damage), moveSpeed: SPEED },
+        progress: clamp(finale >= 0 || over ? 1 : day, 0, 1),
+        health: 1,
+        stats: {
+          painted: growth.things.length, trees: growth.count('tree'), clouds: growth.count('cloud'), mountains: growth.count('mountain'), cabins: growth.count('cabin'), flowers: growth.count('flowers'), skies: growth.count('glow'),
+          secondCoats: coats, coloursMixed: mixes.size, onBrush: Number(load.total.toFixed(2)), tool, washes, carriedAcorns: carryAcorns, carriedLogs: carryLogs, found, fed, tended, talks: visits,
+          fire: Number(clamp(fire, 0, 1).toFixed(2)), secondsOutside: Math.floor(outside), x: Number(player.x.toFixed(2)), z: Number(player.z.toFixed(2)),
+        },
       };
     },
   };
-  camYaw = 0.5;
-  placeCamera(0, true);
+
+  valley.dress(season);
+  hangWall();
+  demo();
+  showLoad();
+  hand.hold(0);
   return game;
 }
 
 export const gameDefinition: GameDefinition = {
-  title: 'Lamplight',
-  tagline: 'Light the garden. Wake the bell. Leave by the gate.',
-  briefing: 'The old garden has gone dark, and something lives in the dark. Roll between the six braziers and light each one, ring the bell at the centre, then drive off what guards the north gate.',
-  theme: { accent: '#ffb057', ink: '#f3ead8', surface: '#0a0f1a' },
-  actions: { primary: 'Pulse', dash: 'Dash', use: 'Light' },
+  title: 'Happy Little Trees',
+  tagline: 'A day of painting with Bob Ross',
+  briefing: 'Dab trees, clouds, a mountain and a little cabin onto your canvas. Each one appears in the valley outside the window. There are no mistakes, and at sunset your painting goes up on the wall.',
+  theme: { accent: '#ffc46b', ink: '#fbf1dc', surface: '#24170d' },
+  actions: { primary: 'Paint', secondary: 'Brush', use: 'Use', dash: 'Wash' },
   options: [
-    { id: 'difficulty', label: 'Difficulty', choices: [{ id: 'standard', label: 'Standard' }, { id: 'hard', label: 'Hard' }] },
-    { id: 'mode', label: 'Mode', choices: [{ id: 'vigil', label: 'Vigil' }, { id: 'endless', label: 'Endless night' }] },
+    { id: 'season', label: 'Hills', choices: [{ id: 'summer', label: 'Green' }, { id: 'autumn', label: 'Gold' }, { id: 'winter', label: 'White' }] },
+    { id: 'day', label: 'Day', choices: [{ id: 'short', label: '5 minutes' }, { id: 'long', label: '10 minutes' }] },
   ],
   setup,
 };
