@@ -16,9 +16,15 @@ export const PIGMENTS: Pigment[] = [
   pigment('Van Dyke brown', '#55331f', 0.8),
 ];
 
+/** The three dishes on the grinding stand. Each holds a paint the player has ground from petals. */
+export const DISHES: Pigment[] = [0, 1, 2].map(() => pigment('', '#c9b79a', 1));
+
+/** Everything a brush can be touched to: the palette first, then the dishes. */
+export const PAINTS: Pigment[] = [...PIGMENTS, ...DISHES];
+
 /** What is on the brush: a few parts of each paint. New paint pushes older paint out. */
 export class BrushLoad {
-  readonly parts: number[] = PIGMENTS.map(() => 0);
+  readonly parts: number[] = PAINTS.map(() => 0);
 
   get total(): number { return this.parts.reduce((sum, part) => sum + part, 0); }
 
@@ -26,6 +32,12 @@ export class BrushLoad {
 
   /** How many different paints are on the brush in an amount that shows. */
   get kinds(): number { return this.parts.filter((part) => part > 0.2).length; }
+
+  /** How much of what is on the brush was ground from petals, 0 to 1. */
+  get petals(): number {
+    const total = this.total;
+    return total < 0.05 ? 0 : this.parts.reduce((sum, part, i) => sum + (i >= PIGMENTS.length ? part : 0), 0) / total;
+  }
 
   add(index: number): void {
     const total = this.total;
@@ -49,8 +61,8 @@ export class BrushLoad {
     let total = 0;
     this.parts.forEach((part, i) => {
       if (part <= 0) return;
-      const weight = part * PIGMENTS[i].strength;
-      const tone = PIGMENTS[i].tone;
+      const weight = part * PAINTS[i].strength;
+      const tone = PAINTS[i].tone;
       r += Math.log(Math.max(0.012, tone.r)) * weight;
       g += Math.log(Math.max(0.012, tone.g)) * weight;
       b += Math.log(Math.max(0.012, tone.b)) * weight;

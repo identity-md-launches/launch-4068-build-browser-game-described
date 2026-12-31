@@ -3,7 +3,9 @@
 
 export type Moment =
   | 'hello' | 'hint' | 'tree' | 'grove' | 'leafy' | 'cloud' | 'mountain' | 'cabin' | 'sky' | 'flowers' | 'coat'
-  | 'mix' | 'mud' | 'wash' | 'squirrel' | 'fire' | 'outside' | 'lake' | 'visit' | 'quiet' | 'noon' | 'gold' | 'sunset' | 'hang';
+  | 'mix' | 'mud' | 'wash' | 'squirrel' | 'fire' | 'outside' | 'lake' | 'visit' | 'quiet' | 'noon' | 'gold' | 'sunset' | 'hang'
+  | 'forage' | 'petals' | 'grind' | 'petalpaint' | 'acorn' | 'planted' | 'oak' | 'kettle' | 'tea' | 'friend' | 'gift' | 'rain' | 'snow' | 'bow' | 'clear' | 'deer' | 'dusk'
+  | 'aim1' | 'aim2' | 'aim3' | 'aim4' | 'aim5';
 
 const LINES: Record<Moment, string[]> = {
   hello: ['Good morning. The canvas is ready, the paint is out, and we have the whole day.', 'Come on in. There is a clean canvas by the window with your name on it.', 'Morning, friend. Let us see what the valley would like to be today.'],
@@ -29,6 +31,28 @@ const LINES: Record<Moment, string[]> = {
   noon: ['The mist has gone. You can see clear across to the far bank.'],
   gold: ['Here comes the good light. Everything it touches turns to honey.'],
   sunset: ['The sun is nearly down. A few last touches, and we will hang yours over the fire.'],
+  forage: ['When the brush wants a rest, there are flowers on the porch. Petals make a lovely paint.', 'Some of the best colours are growing outside. Bring me back a few petals.'],
+  petals: ['Those will do nicely. The bowl by your easel turns petals into paint.', 'Just a few, and the plant hardly notices. Now for the grinding bowl.'],
+  grind: ['Round and round. There it is, a colour with sunshine in it.', 'You made that one yourself. Touch your brush to the dish.'],
+  petalpaint: ['Look out there. The butterflies have found it already.', 'Paint made from the meadow goes straight back to the meadow.'],
+  acorn: ['Two good homes for an acorn. Our friend on the sill, or a patch of soft ground outside.'],
+  planted: ['There is a whole oak folded up in there. Give it the afternoon.', 'Now that is painting with a very slow brush.'],
+  oak: ['Would you look at that. Your oak is all grown up, and dropping acorns of its own.'],
+  kettle: ['I can hear the kettle. A good fire does that.', 'Kettle is singing, if you fancy pouring a cup.'],
+  tea: ['Thank you, friend. That is just right. Here, let me add something to yours.'],
+  friend: ['I gave your tree a friend. Everybody needs one.', 'One more little tree, right beside the other. There we are.'],
+  gift: ['Look on the sill. He has brought you something for the acorn.', 'He likes to pay his way. There are petals by the window for you.'],
+  rain: ['Here comes a little rain. Anything you plant will be glad of it.', 'Rain on the roof. The whole valley is having a drink.'],
+  snow: ['Look at it come down. The ground is tucking everything in.'],
+  bow: ['Well, there is a rainbow. I could not have put it in a better place myself.'],
+  clear: ['And it is through. Everything looks freshly painted.'],
+  deer: ['Stay quite still and look by the trees. We have company.', 'The deer have come out. They like what you have done with the place.'],
+  dusk: ['Watch the things you painted with petals. The fireflies are coming.'],
+  aim1: ['Look at that valley. There is hardly a lonely spot left in it.'],
+  aim2: ['Every brush has had a turn. They will sleep well tonight.'],
+  aim3: ['The meadow is painted in its own colours now. That is a fine thing.'],
+  aim4: ['Two oaks in the ground. Somebody will sit under those one day.'],
+  aim5: ['A fed squirrel and a warm cup of tea. That is what I call a good studio.'],
   hang: ['There. Right where everyone can see it. That is a fine day of painting.', 'Up it goes. The room looks better already.'],
 };
 

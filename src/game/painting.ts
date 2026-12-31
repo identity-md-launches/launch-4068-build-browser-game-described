@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { css } from './colours';
-import { heightAt, KINDS, LAKE_Y, EYE, pathAt, PER_SLOPE, placeThing, SEASONS, seedOf, VIEW, type Kind, type Place, type SeasonId } from './land';
+import { heightAt, inPicture, KINDS, LAKE_Y, EYE, pathAt, PER_SLOPE, placeThing, standAt, SEASONS, seedOf, VIEW, type Kind, type Place, type SeasonId } from './land';
 import { clamp, makeRng, mix, noise2 } from './noise';
 import { context, finish } from './textures';
 
@@ -12,14 +12,28 @@ export interface Thing {
   kind: Kind;
   tone: THREE.Color;
   place: Place;
+  /** Where the brush touched. A dab on the water grows on the bank behind it, so this can differ from the place. */
+  dab: { u: number; v: number };
   seed: number;
   /** 1 when first dabbed; a second coat makes it a little bigger. */
   coat: number;
   leafy: boolean;
+  /** 1 for what is painted. Something planted by hand starts small and grows to 1 over the day. */
+  grown: number;
+  planted: boolean;
+  /** Painted with a petal colour: butterflies visit it by day and fireflies after sunset. */
+  petal: boolean;
 }
 
 export function makeThing(kind: Kind, u: number, v: number, tone: THREE.Color, leafy: boolean): Thing {
-  return { kind, tone: tone.clone(), place: placeThing(kind, u, v), seed: seedOf(kind, u, v), coat: 1, leafy };
+  return { kind, tone: tone.clone(), place: placeThing(kind, u, v), dab: { u, v }, seed: seedOf(kind, u, v), coat: 1, leafy, grown: 1, planted: false, petal: false };
+}
+
+/** An acorn the player has put in the ground. */
+export function plantOak(x: number, z: number, tone: THREE.Color): Thing {
+  const seed = seedOf('tree', x * 0.1, z * 0.1) & 0xffffff;
+  const place = standAt(x, z, (5.8 + (seed % 5) * 0.4) * (1 + Math.max(0, -z - 40) / 160));
+  return { kind: 'tree', tone: tone.clone(), place, dab: { u: place.u, v: place.v }, seed, coat: 1, leafy: true, grown: 0.16, planted: true, petal: false };
 }
 
 /** Warm paint makes a leafy tree, cool paint an evergreen. */
@@ -163,7 +177,7 @@ export class Painting {
     const pale = 0.5 * (1 - clamp(depth, 0, 1));
     ctx.fillStyle = `rgba(246, 240, 226, ${pale})`;
     ctx.fillRect(0, 0, w, h);
-    const sorted = things.slice().sort((a, b) => b.place.depth - a.place.depth);
+    const sorted = things.filter((t) => t.kind === 'glow' || inPicture(t.place) || !t.planted).sort((a, b) => b.place.depth - a.place.depth);
     for (const t of sorted) if (t.kind === 'glow') this.glow(t);
     for (const t of sorted) if (t.kind === 'mountain') this.mountain(t);
     for (const t of sorted) if (t.kind === 'cloud') this.cloud(t);
@@ -183,12 +197,34 @@ export class Painting {
       if (t.kind === 'tree') { if (t.leafy) this.leafy(t); else this.evergreen(t); }
       else if (t.kind === 'cabin') this.cabin(t);
       else if (t.kind === 'flowers') this.flowers(t);
+      if (t.petal) this.flecks(t);
     }
     this.texture.needsUpdate = true;
   }
 
   private at(t: Thing): { x: number; y: number; s: number } {
-    return { x: t.place.u * this.w, y: (1 - t.place.v) * this.h, s: ((t.place.size * t.coat) / t.place.depth) * this.px };
+    return { x: t.place.u * this.w, y: (1 - t.place.v) * this.h, s: ((t.place.size * t.coat * t.grown) / t.place.depth) * this.px };
+  }
+
+  /** Flecks of light round anything painted with a petal colour. */
+  private flecks(t: Thing): void {
+    const { ctx } = this;
+    const { x, y, s } = this.at(t);
+    const rand = makeRng(t.seed + 4);
+    const reach = Math.max(12 * (this.w / WIDTH), Math.min(s * 0.45, 70 * (this.w / WIDTH)));
+    for (let i = 0; i < 9; i += 1) {
+      const px = x + (rand() - 0.5) * reach * 2;
+      const py = y - rand() * Math.max(reach, s * 0.8);
+      const r = (1.4 + rand() * 1.6) * (this.w / WIDTH);
+      ctx.fillStyle = 'rgba(255, 244, 196, 0.3)';
+      ctx.beginPath();
+      ctx.arc(px, py, r * 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 250, 226, 0.95)';
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   private glow(t: Thing): void {
@@ -442,7 +478,8 @@ export class Painting {
 const LETTERS = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const MOST = 23;
 
-export function encode(things: Thing[], season: SeasonId): string {
+export function encode(all: Thing[], season: SeasonId): string {
+  const things = all.filter((t) => !t.planted || (inPicture(t.place) && t.grown > 0.5));
   const first = things.filter((t) => t.kind === 'mountain' || t.kind === 'cabin' || t.kind === 'glow').slice(-9);
   const rest = things.filter((t) => t.kind !== 'mountain' && t.kind !== 'cabin' && t.kind !== 'glow');
   const room = MOST - first.length;

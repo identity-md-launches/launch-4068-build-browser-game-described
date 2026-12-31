@@ -33,7 +33,7 @@ const settle = (t: number): number => {
  * face leans towards +z, where the cabin and the path are, and both sides of
  * a petal are lit from above, as thin petals glow when the sun is behind them.
  */
-function bloomShape(): THREE.BufferGeometry {
+export function bloomShape(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const add = (shape: THREE.BufferGeometry, tone: [number, number, number]): void => {
     const n = shape.getAttribute('position').count;
@@ -84,6 +84,8 @@ export class Growth {
   private readonly tone = new THREE.Color();
   private snow = 0;
   private settled = 0;
+  private readonly newlyGrown: Thing[] = [];
+  private taller = false;
 
   constructor(private readonly kit: Kit, private readonly scene: THREE.Scene, trees: TreeKit) {
     const make = (geometry: THREE.BufferGeometry, material: THREE.Material, count: number): THREE.InstancedMesh => {
@@ -123,6 +125,8 @@ export class Growth {
 
   clear(): void {
     this.things.length = 0;
+    this.newlyGrown.length = 0;
+    this.taller = false;
     this.evergreens = [];
     this.leafies = [];
     this.patches = [];
@@ -143,10 +147,35 @@ export class Growth {
     let least = reach;
     for (const t of this.things) {
       if (t.kind !== kind) continue;
-      const d = Math.hypot((t.place.u - u) * 1.5, t.place.v - v);
+      // Near where it stands, or near where the brush first touched for it.
+      const d = Math.min(Math.hypot((t.place.u - u) * 1.5, t.place.v - v), Math.hypot((t.dab.u - u) * 1.5, t.dab.v - v));
       if (d < least) { least = d; best = t; }
     }
     return best;
+  }
+
+  /** The nearest painted wildflowers to someone standing in the meadow, or null. */
+  patchBy(at: THREE.Vector3, reach: number): Thing | null {
+    let best: Thing | null = null;
+    let least = reach;
+    for (const patch of this.patches) {
+      const p = patch.thing.place;
+      const d = Math.hypot(p.x - at.x, p.z - at.z) - (2.2 + p.depth * 0.03);
+      if (d < least) { least = d; best = patch.thing; }
+    }
+    return best;
+  }
+
+  /** Petals have been picked here: the flowers duck, then stand up again. */
+  pick(thing: Thing): void {
+    for (const patch of this.patches) if (patch.thing === thing) { patch.age = 0.25; this.settled = -1; }
+  }
+
+  /** Whether there is room for a new tree here. */
+  roomAt(x: number, z: number): boolean {
+    for (const list of [this.evergreens, this.leafies]) for (const t of list) if (Math.hypot(t.thing.place.x - x, t.thing.place.z - z) < 2.2) return false;
+    for (const c of this.cabins) if (Math.hypot(c.group.position.x - x, c.group.position.z - z) < 4) return false;
+    return true;
   }
 
   add(thing: Thing, grown = false): void {
@@ -280,7 +309,7 @@ export class Growth {
   resolve(at: THREE.Vector3, radius: number): void {
     for (const list of [this.evergreens, this.leafies]) {
       for (const t of list) {
-        const near = radius + 0.05 * t.thing.place.size;
+        const near = radius + 0.05 * t.thing.place.size * t.thing.grown;
         const dx = at.x - t.thing.place.x;
         const dz = at.z - t.thing.place.z;
         const d = Math.hypot(dx, dz);
@@ -296,7 +325,17 @@ export class Growth {
     }
   }
 
-  update(dt: number, clock: number, light: Light, still: boolean): void {
+  /** Planted oaks that came to their full height since this was last asked. */
+  ripe(): Thing[] { return this.newlyGrown.splice(0); }
+
+  /** True once after a planted oak has grown enough to be worth painting again. */
+  changed(): boolean {
+    const was = this.taller;
+    this.taller = false;
+    return was;
+  }
+
+  update(dt: number, clock: number, light: Light, still: boolean, rain: number): void {
     const wind = still ? 0.3 : 1;
     for (const [list, mesh, trunk] of [[this.evergreens, this.evergreenMesh, this.evergreenTrunk], [this.leafies, this.leafyMesh, this.leafyTrunk]] as Array<[TreeState[], THREE.InstancedMesh, THREE.InstancedMesh]>) {
       mesh.count = list.length;
@@ -304,7 +343,14 @@ export class Growth {
       for (const t of list) {
         t.age += dt;
         const p = t.thing.place;
-        const grown = Math.max(0.001, settle(t.age / 1.7)) * p.size * t.thing.coat;
+        if (t.thing.grown < 1) {
+          // Rain brings a planted oak on five times as fast.
+          const before = t.thing.grown;
+          t.thing.grown = Math.min(1, before + dt * (1 / 95 + rain / 20));
+          if (Math.floor(before * 5) !== Math.floor(t.thing.grown * 5)) this.taller = true;
+          if (t.thing.grown >= 1) this.newlyGrown.push(t.thing);
+        }
+        const grown = Math.max(0.001, settle(t.age / 1.7)) * p.size * t.thing.coat * t.thing.grown;
         const sway = (Math.sin(clock * 0.9 + p.x * 0.12) + Math.sin(clock * 1.7 + p.z * 0.2) * 0.5) * 0.013 * wind;
         this.euler.set(sway * 0.6, t.turn, t.lean + sway);
         this.spin.setFromEuler(this.euler);

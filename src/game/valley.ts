@@ -12,7 +12,9 @@ import type { TreeKit } from './trees';
 
 export interface Valley {
   dress(season: SeasonId): void;
-  update(dt: number, clock: number, light: Light, camera: THREE.Camera): void;
+  update(dt: number, clock: number, light: Light, camera: THREE.Camera, rain: number): void;
+  /** Whether one of the old trees stands within reach of this spot. */
+  wooded(x: number, z: number, reach: number): boolean;
   /** Keeps a walker out of the lake and inside the meadow. Changes the point it is given. */
   keepIn(at: THREE.Vector3): void;
 }
@@ -22,6 +24,7 @@ const lakeUniforms = {
   uBank: { value: new THREE.Color(0.06, 0.1, 0.05) },
   uHaze: { value: new THREE.Color(0.7, 0.8, 0.9) },
   uFog: { value: 0.002 },
+  uRain: { value: 0 },
 };
 
 function buildLake(): THREE.Mesh {
@@ -29,7 +32,7 @@ function buildLake(): THREE.Mesh {
     uniforms: lakeUniforms,
     vertexShader: 'varying vec3 vAt; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vAt = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: `${SKY_GLSL}
-      uniform vec3 uBank; uniform vec3 uHaze; uniform float uFog;
+      uniform vec3 uBank; uniform vec3 uHaze; uniform float uFog; uniform float uRain;
       varying vec3 vAt;
       float ripple(vec2 p) {
         float t = uTime;
@@ -44,7 +47,7 @@ function buildLake(): THREE.Mesh {
         float e = 0.12;
         float h = ripple(p);
         vec2 slope = vec2(ripple(p + vec2(e, 0.0)) - h, ripple(p + vec2(0.0, e)) - h) / e;
-        float calm = 0.05 / (1.0 + dist * dist * 0.0009);
+        float calm = (0.05 + uRain * 0.09) / (1.0 + dist * dist * 0.0009);
         vec3 n = normalize(vec3(-slope.x * calm, 1.0, -slope.y * calm));
         vec3 r = reflect(look, n);
         r.y = abs(r.y);
@@ -228,7 +231,8 @@ export function buildValley(kit: Kit, scene: THREE.Scene, trees: TreeKit): Valle
   const snowGeometry = new THREE.BufferGeometry();
   const snowPosition = new THREE.BufferAttribute(snowAt, 3).setUsage(THREE.DynamicDrawUsage);
   snowGeometry.setAttribute('position', snowPosition);
-  const snow = new THREE.Points(snowGeometry, new THREE.PointsMaterial({ color: 0xffffff, size: 0.07, transparent: true, opacity: 0.8, depthWrite: false }));
+  const snowLook = new THREE.PointsMaterial({ color: 0xffffff, size: 0.07, transparent: true, opacity: 0.8, depthWrite: false });
+  const snow = new THREE.Points(snowGeometry, snowLook);
   snow.frustumCulled = false;
   snow.visible = false;
   scene.add(snow);
@@ -287,14 +291,18 @@ export function buildValley(kit: Kit, scene: THREE.Scene, trees: TreeKit): Valle
       lakeUniforms.uBank.value.setRGB(s.far[0] * 0.6, s.far[1] * 0.6, s.far[2] * 0.6);
       snow.visible = s.snow > 0;
     },
-    update(dt, clock, light, camera) {
+    wooded(x, z, reach) { return spots.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < reach); },
+    update(dt, clock, light, camera, rain) {
       skyUniforms.uTime.value = clock;
       sky.position.copy(camera.position);
       lakeUniforms.uHaze.value.copy(light.horizon);
       lakeUniforms.uFog.value = light.fog;
+      lakeUniforms.uRain.value = rain;
+      snowLook.size = 0.06 + rain * 0.07;
+      snowLook.opacity = 0.65 + rain * 0.35;
       if (snow.visible) {
         for (let i = 0; i < flakes; i += 1) {
-          let y = snowAt[i * 3 + 1] - dt * (0.55 + (i % 7) * 0.07);
+          let y = snowAt[i * 3 + 1] - dt * (0.55 + (i % 7) * 0.07) * (1 + rain * 1.2);
           if (y < -7) y = 11;
           snowAt[i * 3 + 1] = y;
           snowAt[i * 3] += Math.sin(clock * 0.7 + i) * dt * 0.24;

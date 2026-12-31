@@ -1,18 +1,33 @@
 # Happy Little Trees: design
 
-What is built now (stage 1 of 3: the world and the core loop), for whoever works on it next.
+What is built now (stage 2 of 3: the world, the core loop and a whole day), for whoever works on it next.
 
 ## Overview
 
-A calm day of painting beside Bob Ross in a log cabin, for players who want five quiet minutes. The player stands
+A calm day of painting beside Bob Ross in a log cabin, for players who want a few quiet minutes. A day lasts
+six or eight minutes. The player stands
 at an easel in front of a big window. Every dab on the canvas also grows in the valley outside, at the matching
 place. Nothing can be failed: health is always 1, an idle day ends by itself, and every ending is a win.
 
 - The world is the interface. Paints, brushes, water jar, squirrel, logs and the wall frame are objects to look at
   and use, not menu entries.
-- Text over the world is short: one objective, one prompt under the aiming ring, one card for the brush in hand, one
-  caption at a time.
+- Text over the world is short: one objective, one prompt under the aiming ring, one card for the brush in hand, the
+  five aims, one caption at a time.
 - Warm wood inside, cooler air outside. The light moves from morning to sunset over the day.
+
+### How the day fits together
+
+| Do this | It gives | Which feeds |
+| --- | --- | --- |
+| Dab on the canvas | The same thing in the valley; six trees bring deer down to the lake | Wildflowers you painted can be picked for petals |
+| Pick petals (porch, meadow, your own flowers, gifts from the squirrel) and grind them | A new paint in a dish | Things painted with it draw butterflies by day and fireflies at dusk |
+| Pick up acorns | One to feed the squirrel, or one to plant | The squirrel brings petals; a planted oak shows on the canvas, grows faster in rain and drops more acorns |
+| Put a log on the fire | A warm kettle | Tea for Bob Ross, who then adds a friend tree to your canvas |
+
+- The clock runs from 7:00 am to 7:00 pm. Rain comes just after midday (a snow flurry on the White hills), then a
+  rainbow, golden hour and sunset. The day closes with 14 seconds of the valley at dusk and the picture on the wall.
+- The five aims are in `AIMS` in `src/game/hours.ts`. All are optional and a missed one is never mentioned.
+- The picture can be hung early only after five minutes, so no day is shorter than that.
 
 Two layers draw text. The platform kit (`src/platform`, protected) owns the title, pause, settings, controls and end
 screens and the HUD frame. The game (`src/game`) owns the 3D world and the canvas overlay in `src/game/overlay.ts`.
@@ -30,12 +45,13 @@ copy those tags from the committed `dist/index.html` into the new one.
 
 | Token | Value | Job | Source |
 | --- | --- | --- | --- |
-| `theme.accent` | `#ffc46b` | Daylight bar, objective rule, main touch button edge, dot by the tagline | `src/game/index.ts:738` |
+| `theme.accent` | `#ffc46b` | Daylight bar, objective rule, main touch button edge, dot by the tagline | `src/game/index.ts:1143` |
 | `theme.ink` | `#fbf1dc` | HUD text | same line |
 | `theme.surface` | `#24170d` | HUD panels | same line |
-| `INK` | `#f6ead2` | Text on overlay cards | `src/game/overlay.ts:21` |
-| `BACK` | `rgba(33, 22, 14, 0.72)` | Overlay card and prompt background | `src/game/overlay.ts:22` |
-| Hold ring | `#ffc46b` | Progress while something is held | `src/game/overlay.ts:64` |
+| `INK` | `#f6ead2` | Text on overlay cards | `src/game/overlay.ts:28` |
+| `BACK` | `rgba(33, 22, 14, 0.72)` | Overlay card and prompt background | `src/game/overlay.ts:29` |
+| `GOLD` | `#ffc46b` | Hold ring, tick and row edge of an aim just met | `src/game/overlay.ts:31` |
+| `DISHES` | 3 petal paints | Paint ground from petals; `PAINTS` is both lists together | `src/game/colours.ts` |
 | `PIGMENTS` | 8 named paints | Paint on the palette, on the canvas and in the valley | `src/game/colours.ts:8` |
 | `--t-bg`, `--t-panel`, `--t-card`, `--t-line`, `--t-ink`, `--t-mute` | `#ecebe7` `#f3f2ee` `#f8f7f4` `#dcdad4` `#232220` `#6b6862` | The kit's screens (protected) | `src/platform/shell.css` |
 
@@ -47,6 +63,8 @@ Contrast, calculated from the declared values with the alpha blended over the ba
 | Pair | Ratio |
 | --- | --- |
 | `INK` on `BACK` over pure white (the worst case) | 5.9:1 |
+| `INK` on a highlighted aim, over pure white | 4.6:1 |
+| `GOLD` tick on `BACK` over pure white (a shape, needs 3:1) | 4.5:1 |
 | `--t-ink` on the kit panel | 12.5:1 |
 | `--t-mute` on the kit panel | 4.4:1 |
 
@@ -56,6 +74,8 @@ Contrast, calculated from the declared values with the alpha blended over the ba
 | --- | --- | --- |
 | Brush name | system sans 600, 16px (15px on phones) | `drawOverlay` in `src/game/overlay.ts` |
 | What the brush paints | system sans 400, 14px | same |
+| Aim list and aim chips | system sans 14px; title and counts 600, names 400, chips 500 | `aimList`, `aimChips` in `src/game/overlay.ts` |
+| News of an aim met | system sans 600, 16px | `drawOverlay` |
 | Prompt under the ring | system sans 500, 16px (15px on phones), 20px a line | same |
 | HUD objective, meters, counters, captions | system sans, uppercase labels (kit) | `src/platform/shell.css` |
 | Kit screens | Rubik 400 to 800, embedded in the stylesheet (kit) | `src/platform/shell.css` |
@@ -69,14 +89,16 @@ The kit reports the free area through `kit.hud.layout()`, and the overlay is pla
 
 | Shape | When | Overlay |
 | --- | --- | --- |
-| wide | everything else | brush card at the lower left above the daylight bar, 20px margin |
-| upright | up to 600px wide, portrait | brush card at the top left under the objective, 12px margin; prompt may take two lines |
-| short | up to 500px high, landscape | brush card at the top left, 12px margin |
+| wide | everything else | aims as a list at the top left, brush card at the lower left above the daylight bar, 20px margin |
+| upright | up to 600px wide, portrait | brush card at the top left under the objective, 12px margin, aim chips under it; prompt may take two lines |
+| short | up to 500px high, landscape | brush card at the top left, 12px margin, aim chips beside it |
 
 - The aiming ring stays in the centre. The prompt sits 28px below it, moves above when there is no room, and moves
   aside when it would meet the card.
 - Touch buttons are the kit's. Keep the labels in `actions` short: "Next brush" made the block wide enough to cover
   the caption at 390px, so the label is "Brush".
+- The time and the aim count are kit counters, so they show as words and numbers in every shape. Logs and tea are
+  counted only while carried, to keep the row short on a phone.
 - Title options must fit 320px, where three choices have about 200px. This is why the seasons are offered as
   Hills: Green, Gold, White.
 
@@ -84,6 +106,10 @@ The kit reports the free area through `kit.hud.layout()`, and the overlay is pla
 
 The overlay is flat: tinted translucent cards, no shadows. Depth belongs to the 3D world (sun shadows, haze over the
 hills, soft bloom above Low quality). Kit screens are light cards with one large shadow over a blurred view.
+
+Every touch is answered by motion and by one small light (`lightUp` in `src/game/index.ts`). A ring on the grass shows
+where an acorn will go. Before the glow is added, the `clean` step in `src/game/index.ts` replaces broken or
+thousands-of-times-too-bright pixels; without it one such pixel turned the whole view white.
 
 ## Shapes
 
@@ -98,8 +124,15 @@ upright, 18px short) and pill buttons. World objects are rounded or hand-cut, ne
 | Aiming ring | `drawOverlay` | Small dot when idle, larger ring when something can be used, filled with the brush colour over the canvas |
 | Prompt | `drawOverlay` | One short sentence that starts with what can be done |
 | Hold ring | `drawOverlay` | Fills while Use is held, for example to hang the picture early |
+| Aim list, aim chips | `aimList`, `aimChips` | The five aims with counts: open circle, then a tick |
+| Aim news | `drawOverlay` | A pill above the ring for a moment when an aim is met |
 | Painting | `Painting` in `src/game/painting.ts` | Draws a picture from a list of things; also `encode` and `decode` for saving |
 | Valley growth | `Growth` in `src/game/growth.ts` | The same list of things, in 3D; limits per kind in `MOST` |
+| The day | `src/game/hours.ts` | Clock, parts of the day, weather times, day lengths, aims |
+| Petals and grinding | `Forage` in `src/game/forage.ts` | Nine beds, the bowl and three dishes |
+| Kettle, thing in the left hand | `Kettle`, `Pocket` in `src/game/kettle.ts` | The kettle warms only while the fire is lit |
+| Rain | `Shower` in `src/game/weather.ts` | Streaks outside only, never in the cabin |
+| Animals | `src/game/wildlife.ts` | Deer, ducks, butterflies, fireflies |
 | Tools | `TOOLS` in `src/game/tools.ts` | Fan brush, round brush, palette knife, liner brush, two-inch brush |
 | Surfaces | `src/game/textures.ts` | Every wood, cloth, stone and paint texture, made in code |
 | Bob Ross, squirrel | `src/game/bob.ts`, `src/game/squirrel.ts` | Characters; captions are in `src/game/words.ts` and are original lines, not quotations |
@@ -121,51 +154,59 @@ and cuts the particle bursts.
 
 ## Better Interface review
 
-Scope: the title, settings, playing HUD (wide, upright, short), pause and end screens of the production build.
+Scope: the title, playing HUD (wide, upright, short) and end screens of the production build.
 
 | Domain | Coverage | Not performed |
 | --- | --- | --- |
-| Accessibility | Checked: focus ring seen on the title buttons, keyboard Play, target sizes, reduced-motion paths read in source | Screen reader, browser 200% zoom, physical devices |
-| Layout | Checked at 320x640, 390x844, 844x390, 760x460 and 1280x720 | Other sizes |
+| Accessibility | Checked: focus ring on Play, keyboard Play, target sizes (probe), a reduced-motion day played through | Screen reader, browser 200% zoom, physical devices |
+| Layout | Checked at 320x640, 390x844, 844x390, 960x540 and 1280x720 | Other sizes |
 | Writing | Checked in source and on screen | None |
 | Typography | Checked on screen | macOS and iOS rendering |
 | Colors | Declared pairs calculated (above) | HUD text drawn straight over the moving 3D view |
-| UI | Checked: cards, ring, buttons, pause; no themes exist | Slow-motion replay |
+| UI | Checked: cards, aim list, chips, ring, buttons, end panel; no themes exist | Slow-motion replay |
+
+Found in this stage:
 
 | Severity | Finding | Fix | Recheck |
 | --- | --- | --- | --- |
-| HIGH | Clicking Play captures the mouse, and the pointer's jump could throw the first view to the ceiling | Look input is ignored for the first quarter second of a day (`src/game/index.ts:600`) | First view level in the desktop run |
-| MEDIUM | At 320px the Season choices ran off the panel and cut "Winter" | Shorter choices (`src/game/index.ts:741`) | Row ends at 281px inside a panel ending at 304px |
-| MEDIUM | At 390px the touch buttons covered the end of the caption | Shorter label (`src/game/index.ts:739`) | Buttons start at 212px, the caption ends at 200px |
-| LOW | Wildflowers looked like dark umbrellas from the path | Petals face the path and are lit from above (`src/game/growth.ts:36`) | Viewed |
+| HIGH | Looking down at the meadow could turn the whole view white, because the glow spread one broken pixel | Such pixels take their neighbours' colour before the glow (`src/game/index.ts:808`) | The same view is clear |
+| MEDIUM | A second dab on a tree over the water planted another tree instead of a second coat | The lookup also remembers where the brush touched (`nearest` in `src/game/growth.ts`) | Five dabs on one spot make one tree |
+| MEDIUM | Planting needed a steep look down, and a corner by the grinding stand could trap the player | Longer reach with a ring on the grass; the gap is closed | Both walked in the day run |
+| LOW | The highlight on an aim just met lowered its text to 2.9:1 over a bright view | Paler fill with a gold edge (`src/game/overlay.ts:68`) | Calculated at 4.6:1 |
 | LOW | Kit, protected: muted text on the panel calculates to 4.4:1 at worst, just under 4.5:1 | Reported only | Open |
 | LOW | Kit, protected: the page forbids pinch zoom, and the pause button is 38 by 34px | Reported only | Open |
+| LOW | Kit, protected: the title panel has both a border and a shadow (design probe) | Reported only | Open |
+
+Still in force from stage 1: look input is ignored for the first quarter second of a day, because capturing the mouse
+could throw the first view to the ceiling (`src/game/index.ts:941`), and touch labels stay short so the
+buttons clear the caption.
 
 ## Validation
 
-Checked on Linux with headless Chromium and software rendering. It draws about two frames a second here, so **no frame
-rate on a real graphics chip was measured**. The game's own code took 3 to 9 ms a frame, for about 300,000 triangles.
+Checked on Linux with headless Chromium and software rendering, so **no frame rate on a real graphics chip was
+measured**. The closing view draws about 549,000 triangles in 244 calls.
 
 | Check | Result |
 | --- | --- |
 | `npm run build` (source check, type check, Vite) | Passed |
 | `npx tsc --noEmit -p .` | No errors |
-| Real build, mouse and keyboard, 760x460 | Passed: Play, look, dab a tree, change brush, dab a cloud, walk, pause, resume, sound, no console or loading errors |
-| Real build, touch, 390x844, 844x390 and 320x640 | The same checks passed |
-| Real build, controller, 760x460 | The same checks passed, with a simulated controller |
-| Real build, whole idle day at 390x844 | Passed: Play by keyboard, ended by itself after 307 s of game time as a win, end screen shown, Play again starts a new day, no errors |
-| Game code with a stand-in kit | Passed: idle day ends as a win after 307 s, progress never falls, health stays 1; 26 dabs grow 26 trees; second coats; all 8 paints; mixing; acorn, squirrel, talk, log and fire; walk to the end of the jetty; hanging the picture early; save text; a clean second day |
-| Design probe (`taste.mjs`) | Did not run: it found no browser where it looks for one |
+| Whole 6-minute day played by script, 960x540 | All 23 checks passed: mixing, washing, five brushes, second coat, acorns, squirrel and its gift, petals, grinding, petal paint, log, fire, kettle, tea, friend tree, two oaks planted and grown, hanging the picture. 5 of 5 aims. Hanging early did nothing before five minutes and ended the day after |
+| Whole 8-minute day by script, reduced motion | All 20 checks passed, 5 of 5 aims, ended by itself after 474 s |
+| Nearly idle day by touch, 390x844 and 320x640 | Ended by itself after 360 s as a win; HUD boxes do not meet and nothing overflows sideways |
+| White hills, 8 minutes, touch, 844x390 | Ended after 474 s; snow flurry, oak grown; Play again starts a clean day |
+| During every day | Progress never fell, health stayed 1, no page errors. The console shows one three.js notice about the kit's shadow setting |
+| Design probe (`taste.mjs`) | 15 of 16 checks passed; the failure is the protected title panel listed above |
 
 Limits of these checks:
 
-- In the real-build input runs the drawing calls were skipped between pictures, to keep software rendering fast enough.
+- The scripts used a stepped clock and skipped the drawing calls between pictures, because software rendering is slow.
   Input, game code and the page were the real build.
-- The mouse was captured on Play, but captured mouse movement stalled in this browser. Mouse look was checked with
-  events made by script, and the rest of the desktop run looked around with the keys.
-- Touch and controller were emulated. No physical phone, controller or screen reader was used.
-- All of the runs above were made on the committed build. The whole-day run used a sped-up clock and an idle player.
-- A 200% text zoom and a painted day's end screen in the real build at desktop width were not looked at.
+- With that stepped clock some closing pictures showed the old overlay behind the end panel. A log of the calls showed
+  the game clearing it on every frame, so this is put down to the test setup. It was not seen in a normally paced browser.
+- The design probe timed out as supplied, so it ran with the 3D drawing skipped and frames slowed. It judged the title
+  screen only.
+- Mouse look used events made by script. Touch was emulated. The controller was checked in stage 1 and not again.
+- No physical phone, screen reader or human player was used, so whether the day feels unhurried is a design judgement.
 
 Decisions where the brief's rules met:
 

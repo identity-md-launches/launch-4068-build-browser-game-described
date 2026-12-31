@@ -138,3 +138,13 @@ export function placeThing(kind: Kind, u: number, v: number): Place {
   const y = heightAt(x, -depth);
   return { x, y, z: -depth, size, depth, u, v: lookV(y, depth) };
 }
+
+/** Where something planted by hand at (x, z) stands, and where that is in the picture. */
+export function standAt(x: number, z: number, size: number): Place {
+  const depth = Math.max(1, -z);
+  const y = heightAt(x, z);
+  return { x, y, z, size, depth, u: (x / depth - VIEW.left) / (VIEW.right - VIEW.left), v: lookV(y, depth) };
+}
+
+/** Whether a place can be seen on the canvas. What stands too near the cabin, or off to a side, cannot. */
+export const inPicture = (place: Place): boolean => place.depth > 13 && place.u > 0.01 && place.u < 0.99 && place.v > -0.06;

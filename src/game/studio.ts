@@ -27,6 +27,9 @@ export interface Studio {
   hook: THREE.Vector3;
   sill: THREE.Vector3;
   bobAt: THREE.Vector3;
+  /** The grinding stand, and the flat stone where the kettle keeps warm. */
+  grindAt: { x: number; z: number };
+  kettleAt: THREE.Vector3;
   setPuddle(tone: THREE.Color, amount: number): void;
   setWater(tone: THREE.Color): void;
   setTool(index: number): void;
@@ -286,6 +289,14 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, look: ToolLook, mine: 
   station.updateMatrixWorld(true);
   const world = (object: THREE.Object3D, lift: number): THREE.Vector3 => object.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, lift, 0));
 
+  // Somewhere to stand the bowl and dishes: within reach of the easel.
+  const grindAt = { x: 1.95, z: 0.1 };
+  block(grindAt.x - 0.24, grindAt.x + 0.24, grindAt.z - 0.24, grindAt.z + 0.24);
+  // No wedge between the stand and the paint table to catch a walker in.
+  block(1.5, grindAt.x, -0.7, grindAt.z + 0.05);
+  // The flower box on the porch stands against the rail.
+  block(6.15, 7.35, -4.6, -4.05);
+
   // ---- comforts ------------------------------------------------------------------
   const rug = new THREE.Mesh(new THREE.CircleGeometry(1, 56).rotateX(-Math.PI / 2).scale(1.95, 1, 1.35), stuff(rugSurface(kit, 21), { roughness: 1, bump: 4 }));
   rug.position.set(-0.3, 0.012, 1.35);
@@ -464,6 +475,8 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, look: ToolLook, mine: 
     hook: hungAt,
     sill: new THREE.Vector3(1.62, WINDOW.low, -3.84),
     bobAt: new THREE.Vector3(4.55, 0, -2.0),
+    grindAt,
+    kettleAt: new THREE.Vector3(-4.42, 0.14, H + 0.92),
     setPuddle(tone, amount) {
       puddleLook.color.copy(tone);
       puddle.visible = amount > 0.05;

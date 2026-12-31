@@ -2,9 +2,9 @@
 // the birds, slow plucked chords, and an answer for each thing the player does.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'dab' | 'knife' | 'load' | 'wash' | 'pick' | 'grow' | 'cloud' | 'mountain' | 'cabin' | 'sky' | 'acorn' | 'squirrel' | 'log' | 'door' | 'hum' | 'hang' | 'step' | 'grass' | 'plank';
+export type SoundName = 'dab' | 'knife' | 'load' | 'wash' | 'pick' | 'grow' | 'cloud' | 'mountain' | 'cabin' | 'sky' | 'acorn' | 'squirrel' | 'log' | 'door' | 'hum' | 'hang' | 'step' | 'grass' | 'plank' | 'petal' | 'grind' | 'plant' | 'pour' | 'gift' | 'oak' | 'aim' | 'bow';
 
-export interface SoundState { fire: number; outdoors: number; water: number; dusk: number }
+export interface SoundState { fire: number; outdoors: number; water: number; dusk: number; rain: number }
 
 export interface Sound {
   update(dt: number, state: SoundState): void;
@@ -53,6 +53,8 @@ export function createSound(kit: Kit): Sound {
   const wind = bed('bandpass', 460, 0.6);
   const hearth = bed('lowpass', 210, 0.3);
   const lake = bed('bandpass', 900, 0.5);
+  const shower = bed('bandpass', 1300, 0.25);
+  const roof = bed('lowpass', 420, 0.4);
 
   const pad = ctx.createBiquadFilter();
   pad.type = 'lowpass';
@@ -118,6 +120,8 @@ export function createSound(kit: Kit): Sound {
   let crackleAt = 0;
   let birdAt = 0;
   let cricketAt = 0;
+  let dripAt = 0;
+  let owlAt = 0;
   return {
     update(dt, state) {
       clock += dt;
@@ -126,6 +130,10 @@ export function createSound(kit: Kit): Sound {
       wind.gain.gain.setTargetAtTime((0.016 + state.outdoors * 0.05) * (1 + 0.4 * Math.sin(clock * 0.23)), now, 0.5);
       hearth.gain.gain.setTargetAtTime(state.fire * 0.13, now, 0.4);
       lake.gain.gain.setTargetAtTime(state.water * 0.035 * (1 + 0.7 * Math.sin(clock * 0.9)), now, 0.4);
+      // Rain is a hiss outdoors and a soft drumming on the shingles indoors.
+      shower.filter.frequency.setTargetAtTime(900 + state.outdoors * 1500, now, 0.4);
+      shower.gain.gain.setTargetAtTime(state.rain * (0.026 + state.outdoors * 0.07), now, 0.8);
+      roof.gain.gain.setTargetAtTime(state.rain * 0.09 * (1 - state.outdoors), now, 0.8);
       if (now >= chordAt) {
         chordAt = now + 9.6;
         chord = (chord + 1) % CHORDS.length;
@@ -148,11 +156,21 @@ export function createSound(kit: Kit): Sound {
       }
       if (birdAt < now - 1) birdAt = now + 1;
       while (birdAt < now + 0.1) {
-        const loud = (0.008 + state.outdoors * 0.026) * (1 - state.dusk);
+        const loud = (0.008 + state.outdoors * 0.026) * (1 - state.dusk) * (1 - state.rain * 0.85);
         const base = 2300 + Math.random() * 1500;
         const calls = 2 + Math.floor(Math.random() * 4);
         if (loud > 0.002) for (let i = 0; i < calls; i += 1) tone('sine', base * (1 + (i % 2) * 0.16), base * (0.86 + Math.random() * 0.3), birdAt + i * 0.14, 0.1, loud, 0.9, 0.012);
         birdAt += 2.4 + Math.random() * 6;
+      }
+      if (dripAt < now - 1) dripAt = now;
+      while (dripAt < now + 0.1) {
+        if (state.rain > 0.1) tone('sine', 900 + Math.random() * 900, 500, dripAt, 0.04, state.rain * (0.006 + Math.random() * 0.012), 0.3, 0.002);
+        dripAt += 0.05 + Math.random() * 0.13;
+      }
+      if (owlAt < now - 1) owlAt = now + 4;
+      while (owlAt < now + 0.1) {
+        if (state.dusk > 0.6) [0, 0.42, 0.62].forEach((gap, i) => tone('sine', i === 0 ? 410 : 390, 355, owlAt + gap, i === 0 ? 0.3 : 0.2, 0.012 + state.outdoors * 0.012, 0.9, 0.05));
+        owlAt += 9 + Math.random() * 9;
       }
       if (cricketAt < now - 1) cricketAt = now;
       while (cricketAt < now + 0.1) {
@@ -218,6 +236,33 @@ export function createSound(kit: Kit): Sound {
         tone('triangle', 210, 140, now, 0.08, 0.2, 0.3, 0.002);
         tone('triangle', 210, 140, now + 0.22, 0.08, 0.2, 0.3, 0.002);
         [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(n, now + 0.5 + i * 0.16, 0.06));
+      } else if (name === 'petal') {
+        hush('highpass', 2600, 4800, now, 0.12, 0.07, 0.02);
+        tone('triangle', 520, 760, now, 0.08, 0.06, 0.2, 0.004);
+        [0, 1].forEach((i) => pluck(any() + 12, now + 0.05 + i * 0.09, 0.034));
+      } else if (name === 'grind') {
+        for (let i = 0; i < 7; i += 1) hush('bandpass', 760 + (i % 2) * 340, 520, now + i * 0.19, 0.17, 0.1, 0.05, 1.6);
+        tone('triangle', 330, 300, now, 0.06, 0.06, 0.2, 0.002);
+        [0, 7, 12].forEach((n, i) => pluck(song[0] + n, now + 1.05 + i * 0.1, 0.045));
+      } else if (name === 'plant') {
+        hush('lowpass', 700, 200, now, 0.2, 0.2, 0.02);
+        tone('sine', 140, 82, now + 0.02, 0.16, 0.16, 0.1, 0.004);
+        [0, 7, 12, 19].forEach((n, i) => pluck(song[0] + n, now + 0.25 + i * 0.12, 0.04));
+      } else if (name === 'pour') {
+        for (let i = 0; i < 12; i += 1) tone('sine', 360 + i * 46 + Math.random() * 90, 520 + i * 56, now + i * 0.065, 0.07, 0.03, 0.2, 0.01);
+        hush('bandpass', 900, 1900, now, 0.85, 0.05, 0.08, 1.4);
+        tone('triangle', 1250, 1210, now + 0.92, 0.14, 0.04, 0.3, 0.002);
+      } else if (name === 'gift') {
+        for (let i = 0; i < 4; i += 1) tone('square', 1900 + Math.random() * 500, 1400, now + i * 0.08, 0.045, 0.022, 0.4, 0.004);
+        [12, 16, 19].forEach((n, i) => pluck(n, now + 0.38 + i * 0.1, 0.045));
+      } else if (name === 'oak') {
+        hush('bandpass', 1200, 2600, now, 1.1, 0.05, 0.4);
+        [0, 4, 7, 12, 16].forEach((n, i) => pluck(n + 12, now + i * 0.14, 0.045));
+      } else if (name === 'aim') {
+        [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(CHORDS[chord][0] + 12 + n, now + 0.1 + i * 0.085, 0.055));
+        tone('sine', note(CHORDS[chord][0] + 24), note(CHORDS[chord][0] + 24), now + 0.6, 2.6, 0.03, 1, 0.3);
+      } else if (name === 'bow') {
+        [0, 2, 4, 7, 9, 12, 14, 16].forEach((n, i) => tone('sine', note(n + 24), note(n + 24), now + i * 0.11, 1.9, 0.016, 1, 0.12));
       } else if (name === 'plank') {
         tone('triangle', 104 + Math.random() * 22, 66, now, 0.09, 0.09, 0.2, 0.003);
       } else if (name === 'grass') {

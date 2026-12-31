@@ -6,12 +6,15 @@ import { Batch, lump, plank, stuff } from './build';
 import { PIGMENTS } from './colours';
 import { clamp, makeRng } from './noise';
 import { clothSurface, grainSurface, strokeSurface } from './textures';
+import { mugShape } from './kettle';
 import { buildTool, type ToolLook } from './tools';
 
 export interface Bob {
   group: THREE.Group;
   /** Turn to the player and talk for a while. */
   speak(seconds: number): void;
+  /** Take the mug he has been handed and drink from it for a while. */
+  sip(seconds: number): void;
   readonly talking: boolean;
   update(dt: number, clock: number, lookAt: THREE.Vector3): void;
 }
@@ -159,6 +162,12 @@ export function buildBob(kit: Kit, look: ToolLook, at: THREE.Vector3, easelAt: T
   paletteGroup.rotation.set(0.25, 0.3, -0.1);
   body.add(paletteGroup);
 
+  const mug = mugShape(kit)();
+  mug.position.set(0.02, -0.09, 0.03);
+  mug.visible = false;
+  right.hand.add(mug);
+
+  let sip = 0;
   let talk = 0;
   let turn = 0;
   let nod = 0;
@@ -167,6 +176,7 @@ export function buildBob(kit: Kit, look: ToolLook, at: THREE.Vector3, easelAt: T
   return {
     group,
     speak(seconds) { talk = seconds; },
+    sip(seconds) { sip = seconds; },
     get talking() { return talk > 0; },
     update(dt, clock, lookAt) {
       talk = Math.max(0, talk - dt);
@@ -196,6 +206,17 @@ export function buildBob(kit: Kit, look: ToolLook, at: THREE.Vector3, easelAt: T
       const drift = Math.sin(clock * 0.21) * 0.16;
       right.shoulder.rotation.set(-0.98 - tap * 0.05 + Math.cos(clock * 0.17) * 0.1 + (facing ? 0.5 : 0), 0, -0.2 + drift * 0.6);
       right.elbow.rotation.set(-0.72 + tap * 0.13 - (facing ? 0.45 : 0), 0, 0.18 + drift);
+      sip = Math.max(0, sip - dt);
+      mug.visible = sip > 0;
+      brush.group.visible = sip <= 0;
+      if (sip > 0) {
+        // Up to the moustache, a pause, and down again.
+        const lift = clamp(Math.sin(clock * 0.9) * 1.6 + 0.4, 0, 1);
+        right.shoulder.rotation.set(-0.62 - lift * 0.5, 0, 0.12 + lift * 0.22);
+        right.elbow.rotation.set(-1.25 - lift * 0.95, 0, 0.1 + lift * 0.2);
+        // The mug stays level whatever the arm does.
+        right.hand.rotation.x = 1.87 + lift * 1.3;
+      } else right.hand.rotation.x = 0;
       left.shoulder.rotation.set(-0.28 + Math.sin(clock * 0.8) * 0.015, 0, 0.16);
       left.elbow.rotation.set(-1.32, 0, -0.34);
     },

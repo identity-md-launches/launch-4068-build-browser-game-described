@@ -15,13 +15,17 @@ export const skyUniforms = {
   uGlowTone: { value: Array.from({ length: GLOWS }, () => new THREE.Vector3(0, 0, 0)) },
   uGlowSize: { value: new Array<number>(GLOWS).fill(0.3) },
   uNight: { value: 0 },
+  /** 0 a clear sky, 1 a sky full of rain. */
+  uCover: { value: 0 },
+  /** How bright the rainbow is. */
+  uBow: { value: 0 },
   uTime: { value: 0 },
 };
 
 export const SKY_GLSL = `
 uniform vec3 uSun; uniform vec3 uSunTone; uniform vec3 uZenith; uniform vec3 uHorizon;
 uniform vec3 uGlowDir[${GLOWS}]; uniform vec3 uGlowTone[${GLOWS}]; uniform float uGlowSize[${GLOWS}];
-uniform float uNight; uniform float uTime;
+uniform float uNight; uniform float uTime; uniform float uCover; uniform float uBow;
 float skyHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float skyNoise(vec2 p) {
   vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -42,7 +46,17 @@ vec3 skyColour(vec3 dir, float disc) {
     float amount = exp(-away * away * 2.2) * (0.72 + streak * 0.9);
     c = mix(c, uGlowTone[i], clamp(amount, 0.0, 0.85) * step(0.0001, dot(uGlowTone[i], vec3(1.0))));
   }
-  c += uSunTone * smoothstep(0.99925, 0.99955, d) * 9.0 * disc;
+  // The shower: soft grey bellies of cloud moving over.
+  float belly = skyNoise(flat2 * vec2(1.1, 2.2) + vec2(uTime * 0.05, uTime * 0.02)) * 0.6 + skyNoise(flat2 * vec2(3.0, 5.0) + vec2(uTime * 0.08, 0.0)) * 0.4;
+  c = mix(c, uHorizon * vec3(0.8, 0.85, 0.94) * (0.62 + belly * 0.55), uCover * 0.8);
+  if (uBow > 0.001) {
+    float turn = acos(clamp(dot(dir, normalize(vec3(-0.24, -0.3, -0.92))), -1.0, 1.0));
+    float h = (turn - 0.47) / 0.075;
+    vec3 hue = clamp(abs(fract(vec3(0.76, 0.42, 0.09) + (1.0 - clamp(h, 0.0, 1.0)) * 0.76) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+    float band = smoothstep(0.0, 0.2, h) * smoothstep(1.0, 0.8, h);
+    c += (hue * 0.34 * band + 0.05 * smoothstep(0.3, -2.5, h)) * uBow * smoothstep(-0.02, 0.05, dir.y);
+  }
+  c += uSunTone * smoothstep(0.99925, 0.99955, d) * 9.0 * disc * (1.0 - uCover);
   float star = step(0.9975, skyHash(floor(dir.xy * 260.0 / max(0.2, -dir.z + 0.4))));
   c += vec3(0.9, 0.95, 1.0) * star * uNight * smoothstep(0.08, 0.35, dir.y);
   return c;
@@ -84,12 +98,15 @@ const HOURS: Hour[] = [
   hour(1, '#28335e', '#ef6a4a', '#ff6a34', 0.9, 0.3, 0.0018),
 ];
 
+const WET_HIGH = new THREE.Color('#6f8aa6');
+const WET_LOW = new THREE.Color('#b9c6cf');
+
 export interface Light { sun: THREE.Color; strength: number; fill: number; fog: number; horizon: THREE.Color; zenith: THREE.Color; dusk: number }
 
 const light: Light = { sun: new THREE.Color(), strength: 1, fill: 1, fog: 0.002, horizon: new THREE.Color(), zenith: new THREE.Color(), dusk: 0 };
 
 /** Set the sky for a time of day (0 early, 1 sunset) and return what the lamps and the fog should be. */
-export function setDay(t: number): Light {
+export function setDay(t: number, rain = 0, bow = 0): Light {
   let i = 0;
   while (i < HOURS.length - 2 && t > HOURS[i + 1].at) i += 1;
   const a = HOURS[i];
@@ -102,12 +119,20 @@ export function setDay(t: number): Light {
   light.fill = mix(a.fill, b.fill, f);
   light.fog = mix(a.fog, b.fog, f);
   light.dusk = smooth(0.72, 0.97, t);
+  // A shower takes the edge off the sun and brings the far hills nearer.
+  light.zenith.lerp(WET_HIGH, rain * 0.6);
+  light.horizon.lerp(WET_LOW, rain * 0.65);
+  light.strength *= 1 - rain * 0.66;
+  light.fill *= 1 + rain * 0.06;
+  light.fog += rain * 0.0021;
+  skyUniforms.uCover.value = rain;
+  skyUniforms.uBow.value = bow;
   // The sun climbs from the right of the window, crosses, and goes down behind the far bank.
   const rise = t < 0.42 ? Math.sin((t / 0.42) * Math.PI * 0.5) : Math.cos(((t - 0.42) / 0.58) * Math.PI * 0.5);
   const height = (t < 0.42 ? mix(17, 46, rise) : mix(1.6, 46, rise)) * (Math.PI / 180);
   const around = mix(62, -13, Math.pow(t, 0.9)) * (Math.PI / 180);
   skyUniforms.uSun.value.set(Math.sin(around) * Math.cos(height), Math.sin(height), -Math.cos(around) * Math.cos(height));
-  skyUniforms.uSunTone.value.copy(light.sun);
+  skyUniforms.uSunTone.value.copy(light.sun).multiplyScalar(1 - rain * 0.8);
   skyUniforms.uZenith.value.copy(light.zenith);
   skyUniforms.uHorizon.value.copy(light.horizon);
   skyUniforms.uNight.value = smooth(0.94, 1, t) * 0.7;
