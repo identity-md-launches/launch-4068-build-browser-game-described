@@ -77,6 +77,25 @@ export function stuff(surface: Surface, options: { roughness: number; bump?: num
   });
 }
 
+/** The wind over the meadow: x is the time it has blown, y how hard. */
+export const wind = { value: new THREE.Vector2(0, 1) };
+
+/** Lets the wind bend instanced plants: the higher a point stands on its plant, the further it leans. */
+export function swaying(material: THREE.MeshStandardMaterial, reach: number): THREE.MeshStandardMaterial {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWind = wind;
+    shader.vertexShader = `uniform vec2 uWind;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec3 rooted = instanceMatrix[3].xyz;
+      float gust = 0.6 + 0.4 * sin(uWind.x * 0.31 + rooted.x * 0.045 + rooted.z * 0.03);
+      float lean = position.y * position.y * uWind.y * gust * ${reach.toFixed(3)};
+      transformed.x += lean * (0.35 + sin(uWind.x * 1.5 + rooted.x * 0.42 + rooted.z * 0.27));
+      transformed.z += lean * 0.6 * sin(uWind.x * 1.1 + rooted.z * 0.5);`);
+  };
+  // Two reaches are two programs: without a key of its own the first one made would serve both.
+  material.customProgramCacheKey = () => `swaying ${reach}`;
+  return material;
+}
+
 /** Push the points of a ball about so it is a lump of leaves, hair or stone rather than a ball. */
 export function lump(radius: number, detail: number, rough: number, seed: number): THREE.BufferGeometry {
   const ball = new THREE.IcosahedronGeometry(radius, detail);

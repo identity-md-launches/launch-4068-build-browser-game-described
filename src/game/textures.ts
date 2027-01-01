@@ -163,7 +163,7 @@ export function rugSurface(kit: Kit, seed: number): Surface {
 export function groundSurface(kit: Kit, seed: number): Surface {
   const size = 512;
   const body = fbmField(size, 6, 6, 5, seed);
-  const blades = fbmField(size, 90, 24, 2, seed + 3);
+  const blades = fbmField(size, 72, 72, 3, seed + 3);
   return surface(kit, size, (i, _x, _y, out) => {
     const shade = 0.77 + body[i] * 0.24 + (blades[i] - 0.5) * 0.3;
     out[0] = shade * 1.02;

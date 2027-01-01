@@ -12,6 +12,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
 import { createSound } from './audio';
+import { Beams } from './beams';
 import { buildBob } from './bob';
 import { BrushLoad, css, DISHES, PAINTS, PIGMENTS } from './colours';
 import { setDay, skyUniforms, surroundings } from './daylight';
@@ -25,6 +26,7 @@ import { clearOverlay, drawOverlay } from './overlay';
 import { decode, encode, isLeafy, makeThing, Painting, plantOak, type Thing } from './painting';
 import { Particles } from './particles';
 import { bobsPicture, wallPictures } from './scripted';
+import { Shade } from './shade';
 import { acornShape, buildSquirrel } from './squirrel';
 import { buildStudio, DECK, floorAt, SHEET } from './studio';
 import { Hand, toolLook, TOOLS } from './tools';
@@ -38,7 +40,7 @@ type Spot = 'canvas' | 'paint' | 'brush' | 'jar' | 'squirrel' | 'fire' | 'logs' 
   | 'bed' | 'patch' | 'soil' | 'bowl' | 'kettle' | 'gift';
 interface Target { spot: Spot; index: number; at: THREE.Vector3; reach: number; radius: number }
 
-const START = { x: 0.15, z: 0.55, yaw: 0.16, pitch: -0.1 };
+const START = { x: 0.15, z: 0.55, yaw: 0.22, pitch: -0.1 };
 const RADIUS = 0.26;
 const EYE_UP = 1.62;
 const HOLD_SECONDS = 1.1;
@@ -86,6 +88,8 @@ function setup(kit: Kit): Game {
   const kettle = new Kettle(kit, scene, studio.kettleAt);
   const wildlife = new Wildlife(kit, scene);
   const shower = new Shower(kit, scene);
+  const beams = new Beams(kit, scene);
+  const shade = new Shade(kit, scene, valley.standing);
   // What the squirrel leaves on the sill.
   const gift = bunchShape(kit)();
   gift.group.position.copy(studio.sill).add(new THREE.Vector3(-0.42, 0.035, 0.08));
@@ -111,6 +115,9 @@ function setup(kit: Kit): Game {
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.035;
   scene.add(sun, sun.target);
+  // Shadows are drawn on every other frame: nothing here moves fast enough to show it, and it halves their cost.
+  kit.renderer.shadowMap.autoUpdate = false;
+  let odd = false;
   const air = new THREE.HemisphereLight(0xbcd4ee, 0x5a4a30, 0.8);
   scene.add(air);
   // The sun is always ahead of the window, so the open sky behind lights the near sides of things.
@@ -715,12 +722,15 @@ function setup(kit: Kit): Game {
     sun.color.copy(light.sun);
     sun.intensity = light.strength;
     air.color.copy(light.zenith).lerp(new THREE.Color(1, 1, 1), 0.35);
-    air.intensity = light.fill * 1.15;
-    back.intensity = light.fill * 1.05;
+    air.intensity = light.fill * 1.15 + light.dusk * 0.14;
+    back.intensity = light.fill * 1.45;
     scene.environmentIntensity = 0.24 + light.fill * 0.34;
     // Shadows stay round the cabin, and follow a walker out into the meadow.
     const away = playing && Math.hypot(player.x, player.z) > 14;
     sun.target.position.set(away ? player.x : 1, away ? player.y : 0.5, away ? player.z : -0.5);
+    valley.shadows(away);
+    odd = !odd;
+    if (odd) kit.renderer.shadowMap.needsUpdate = true;
     sun.position.copy(sun.target.position).addScaledVector(skyUniforms.uSun.value, 55);
     fire = Math.max(0.22, fire - dt / 170);
     const warm = clamp(fire, 0, 1);
@@ -735,6 +745,8 @@ function setup(kit: Kit): Game {
     kettle.update(dt, clock, warm, particles, kit.reducedMotion);
     const stepped = wildlife.update(dt, clock, day, rain, light.dusk, growth.count('tree'), playing ? player : nowhere, particles, kit.reducedMotion);
     if (stepped && playing) { sawDeer = true; score += 20; say('deer', true); }
+    beams.update(light, day, rain, clock);
+    shade.update(dt, light, wildlife.standing(), () => growth.standing());
     touchGlow = Math.max(0, touchGlow - dt * 1.9);
     touch.intensity = touchGlow * 2.6;
     paintHis();
@@ -749,7 +761,17 @@ function setup(kit: Kit): Game {
     kit.renderer.getDrawingBufferSize(buffer);
     particles.update(dt, buffer.y, camera.fov);
     const inside = !playing || isInside();
-    sound.update(dt, { fire: warm * (inside ? 1 : 0.05), outdoors: inside ? 0 : 1, water: inside ? 0 : smooth(-30, -76, player.z), dusk: light.dusk, rain });
+    // Which ear the fire and the lake are nearer to.
+    const right = camera.matrixWorld.elements;
+    const pan = (x: number, z: number): number => {
+      const dx = x - camera.position.x;
+      const dz = z - camera.position.z;
+      return ((dx * right[0] + dz * right[2]) / Math.max(1.5, Math.hypot(dx, dz))) * 0.7;
+    };
+    sound.update(dt, {
+      fire: warm * (inside ? 1 : 0.05), outdoors: inside ? 0 : 1, water: inside ? 0 : smooth(-30, -76, player.z), dusk: light.dusk, rain,
+      kettle: inside && kettle.ready ? 1 : 0, firePan: pan(studio.hearth.x, studio.hearth.z), lakePan: pan(camera.position.x * 0.4, -130),
+    });
     hand.root.visible = playing && finale < 0;
     pocket.root.visible = hand.root.visible;
   };
@@ -828,6 +850,23 @@ function setup(kit: Kit): Game {
         gl_FragColor = vec4(clamp(c, 0.0, 24.0), 1.0);
       }`,
   };
+  // Last of all, the corners fall away a little and the shadows keep some warmth, like varnish on a picture.
+  const varnish = {
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: clean.vertexShader,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      varying vec2 vUv;
+      void main() {
+        vec3 c = texture2D(tDiffuse, vUv).rgb;
+        vec2 p = vUv - 0.5;
+        float light = dot(c, vec3(0.3, 0.59, 0.11));
+        c = mix(vec3(light), c, 1.06);
+        c += vec3(0.014, 0.009, 0.004) * (1.0 - light);
+        c *= 1.0 - smoothstep(0.32, 0.86, length(p)) * 0.34;
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  };
   let composer: EffectComposer | null = null;
   const sized = new THREE.Vector2();
   let composedAt = '';
@@ -841,6 +880,7 @@ function setup(kit: Kit): Game {
       composer.addPass(new ShaderPass(clean));
       composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.26, 0.6, 1.0));
       composer.addPass(new OutputPass());
+      composer.addPass(new ShaderPass(varnish));
     }
     const key = `${sized.x}x${sized.y}`;
     if (key !== composedAt) { composedAt = key; composer.setSize(sized.x, sized.y); }
@@ -1100,7 +1140,7 @@ function setup(kit: Kit): Game {
         // The title: the painted canvas, the valley and Bob Ross beyond it.
         if (playing) { playing = false; finale = -1; day = 0.36; studio.hang(0); demo(); }
         const t = kit.reducedMotion ? 0 : Math.sin(clock * 0.09);
-        if (camera.aspect > 1.1) place(0.25 + t * 0.35, 1.72, 2.35, 0.75 + t * 0.12, 1.42, -3);
+        if (camera.aspect > 1.1) place(0.25 + t * 0.35, 1.7, 3.4, 0.05 + t * 0.12, 1.5, -3);
         else place(1.5 + t * 0.2, 1.66, 1.9, 2.0 + t * 0.1, 0.9, -3);
       }
       veil.visible = false;
@@ -1139,7 +1179,7 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'Happy Little Trees',
   tagline: 'A day of painting with Bob Ross',
-  briefing: 'Dab trees, clouds, a mountain and a little cabin onto your canvas. Each one appears in the valley outside the window. Pick petals to make new paints, plant acorns, share a pot of tea. There are no mistakes, and at sunset your painting goes up on the wall.',
+  briefing: 'Dab trees, clouds, a mountain and a little cabin onto your canvas, and each one appears in the valley outside the window. Pick petals for new paints, feed the squirrel and share a pot of tea along the way. There are no mistakes, and at sunset your painting goes up on the wall.',
   theme: { accent: '#ffc46b', ink: '#fbf1dc', surface: '#24170d' },
   actions: { primary: 'Paint', secondary: 'Brush', use: 'Use', dash: 'Wash' },
   options: [

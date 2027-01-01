@@ -7,7 +7,7 @@ import { PIGMENTS } from './colours';
 import type { Light } from './daylight';
 import { makeRng, smooth } from './noise';
 import type { Painting } from './painting';
-import { boardSurface, clothSurface, flameTexture, grainSurface, rugSurface, stoneSurface, strokeSurface, woodSurface } from './textures';
+import { boardSurface, clothSurface, flameTexture, glowTexture, grainSurface, rugSurface, stoneSurface, strokeSurface, woodSurface } from './textures';
 import { buildTool, TOOLS, type ToolLook, type ToolModel } from './tools';
 import { footing } from './valley';
 
@@ -170,7 +170,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, look: ToolLook, mine: 
 
   const flameMap = flameTexture(kit);
   const flames = Array.from({ length: 7 }, (_, i) => {
-    const flame = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.66).translate(0, 0.3, 0), new THREE.MeshBasicMaterial({ map: flameMap, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, color: 0xffffff }));
+    const flame = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.92).translate(0, 0.42, 0), new THREE.MeshBasicMaterial({ map: flameMap, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, color: 0xffffff }));
     flame.position.set(-4.98 + (i % 3) * 0.08, 0.27, H - 0.33 + i * 0.11);
     flame.rotation.y = Math.PI / 2 + (i - 3) * 0.16;
     scene.add(flame);
@@ -179,7 +179,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, look: ToolLook, mine: 
   const coal = new THREE.MeshStandardMaterial({ color: 0x2a1a12, emissive: 0xff5a1c, emissiveIntensity: 1.6, roughness: 1, bumpMap: soot.bumpMap, emissiveMap: soot.map });
   for (let i = 0; i < 4; i += 1) batch.add(i < 2 ? logWall : beam, log(0.72, 0.065, 1), -4.96 + (i % 2) * 0.14, 0.31 + Math.floor(i / 2) * 0.11, H, 0, Math.PI / 2 + (i - 1.5) * 0.3, 0);
   for (let i = 0; i < 12; i += 1) batch.add(coal, lump(0.045, 1, 0.3, i), -4.95 + (rand() - 0.5) * 0.34, 0.2, H + (rand() - 0.5) * 0.7);
-  const fireLight = new THREE.PointLight(0xff8a3c, 10, 9, 1.8);
+  const fireLight = new THREE.PointLight(0xffc294, 8, 9, 1.8);
   fireLight.position.set(-4.35, 0.75, H);
   scene.add(fireLight);
 
@@ -373,13 +373,43 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, look: ToolLook, mine: 
   };
   batch.noShadow(lampGlow);
   lantern(0.4, 2.52, 1.0, 0.3);
-  const lamp = new THREE.SpotLight(0xffd9a4, 20, 9, 1.05, 0.9, 1.7);
+  const lamp = new THREE.SpotLight(0xffdfb4, 20, 9, 1.24, 0.85, 1.6);
   lamp.position.set(0.4, 2.62, 1.35);
-  lamp.target.position.set(0.1, 0.9, -1.2);
+  lamp.target.position.set(1.1, 0.9, -1.6);
   scene.add(lamp, lamp.target);
+  const evening = new THREE.Color(0x8fa6d8);
   const airLight = new THREE.PointLight(0xcfe0f0, 5, 10, 1.6);
   airLight.position.set(0, 2.1, -3);
   scene.add(airLight);
+
+  // ---- the dark under things: soft patches where furniture meets the floor ------
+  const gloom = new THREE.MeshBasicMaterial({ map: glowTexture(kit), color: 0x000000, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const gloomy = new Batch();
+  gloomy.noShadow(gloom);
+  const under = (x: number, z: number, w: number, d: number, yaw = 0, y = 0.006): void => {
+    gloomy.add(gloom, new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), x, y, z, 0, yaw, 0);
+  };
+  under(0.95, -0.74, 2.0, 1.3, -0.5);
+  under(-0.8, -1.25, 1.7, 1.4, 0.485);
+  under(3.75, -3.1, 1.5, 1.3, -0.5);
+  under(4.55, -2.0, 0.95, 0.85);
+  under(-3.2, 2.95, 1.9, 1.8, -2.2);
+  under(-4.55, -0.35, 1.15, 1.15);
+  under(4.1, 3.6, 2.9, 1.1);
+  under(grindAt.x, grindAt.z, 1.1, 1.1);
+  under(-4.9, -3.35, 1.0, 1.0);
+  under(5.0, 0.3, 0.85, 0.85);
+  under(2.35, 3.6, 1.6, 0.7);
+  under(-3.98, H, 1.1, 3.1);
+  // Along the foot of each wall.
+  under(0, -3.86, 12, 1.0);
+  under(0, 3.86, 12, 1.0);
+  under(-5.36, 0, 1.0, 8.6);
+  under(5.36, -1.6, 1.0, 5.6);
+  // On the deck: the woodpile, the bench, the wall.
+  under(6.1, -2.1, 1.3, 2.2);
+  under(8.7, 1.9, 1.0, 2.3);
+  gloomy.build(scene);
 
   // ---- pictures on the wall ----------------------------------------------------
   const frameAt = (x: number, y: number, z: number, yaw: number, w: number, h: number) => {
@@ -510,15 +540,16 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, look: ToolLook, mine: 
     setLogs(count) { basketLogs.forEach((piece, i) => { piece.visible = i < count; }); },
     update(dt, clock, light, fire, walker) {
       const flicker = 0.86 + Math.sin(clock * 11.3) * 0.06 + Math.sin(clock * 23.7) * 0.05 + Math.sin(clock * 5.1) * 0.05;
-      fireLight.intensity = (3 + fire * 13) * flicker * (0.8 + light.dusk * 0.5);
+      fireLight.intensity = (2.4 + fire * 8.6) * flicker * (0.8 + light.dusk * 0.2);
       coal.emissiveIntensity = 0.7 + fire * 1.6 * flicker;
       flames.forEach((flame, i) => {
         const lick = 0.62 + 0.24 * Math.sin(clock * (6.1 + i * 0.7) + i * 2.1) + 0.14 * Math.sin(clock * (13 + i) + i);
         flame.scale.set(0.75 + fire * 0.35, (0.25 + fire * 0.85) * lick, 1);
         flame.material.opacity = 0.35 + fire * 0.4;
       });
-      airLight.color.copy(light.horizon);
-      airLight.intensity = 1.5 + light.fill * 5.5;
+      // Towards night the window gives a little blue, which keeps the firelight gold instead of red.
+      airLight.color.copy(light.horizon).lerp(evening, light.dusk * 0.7);
+      airLight.intensity = 1.5 + light.fill * 5.5 + light.dusk * 1.6;
       lamp.intensity = 15 + light.dusk * 4;
       lampGlow.emissiveIntensity = 1.1 + light.dusk * 1.6;
       porch.intensity = light.dusk * 9;

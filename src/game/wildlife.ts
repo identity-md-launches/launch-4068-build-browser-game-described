@@ -8,6 +8,7 @@ import { EYE, heightAt, LAKE_Y } from './land';
 import { clamp, makeRng, smooth } from './noise';
 import type { Thing } from './painting';
 import type { Particles } from './particles';
+import type { Stander } from './shade';
 import { grainSurface, strokeSurface } from './textures';
 
 /** Trees that must stand before the deer feel at home. */
@@ -140,6 +141,9 @@ export class Wildlife {
   }
 
   get deerOut(): boolean { return this.out; }
+
+  /** Where the deer are, for the dark under them. */
+  standing(): Stander[] { return this.out ? this.deer.map((d) => ({ x: d.x, z: d.z, tall: 1.3, wide: 3.1 })) : []; }
 
   /** What there is to visit. Called when something is painted or planted. */
   settle(things: Thing[], beds: Haunt[]): void {

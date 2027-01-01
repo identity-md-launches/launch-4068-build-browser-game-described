@@ -3,11 +3,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Kit } from '../platform/kit/types';
-import { Batch, log, plank, stuff } from './build';
+import { Batch, log, plank, stuff, swaying } from './build';
 import { GLOWS, skyUniforms, type Light } from './daylight';
 import { EYE, heightAt, type Kind } from './land';
 import { clamp, fbm2, makeRng, smooth } from './noise';
 import type { Thing } from './painting';
+import type { Stander } from './shade';
 import { cloudTexture, glowTexture, stoneSurface, strokeSurface, woodSurface } from './textures';
 import type { TreeKit } from './trees';
 
@@ -103,8 +104,10 @@ export class Growth {
     this.leafyMesh = make(trees.leafy, trees.foliage, MOST.tree);
     this.leafyTrunk = make(trees.stem, trees.bark, MOST.tree);
     const petal = stuff(strokeSurface(kit, 71, 0.3), { roughness: 0.7, bump: 0.6, vertexColors: true });
+    swaying(petal, 0.07);
     this.flowerMesh = make(bloomShape(), petal, MOST.flowers * PER_PATCH);
     const stalk = stuff(strokeSurface(kit, 72, 1.4), { roughness: 0.9, bump: 0.6, tint: 0x5d8a3a });
+    swaying(stalk, 0.07);
     this.stalkMesh = make(new THREE.CylinderGeometry(0.035, 0.05, 1.5, 5).translate(0, 0.75, 0), stalk, MOST.flowers * PER_PATCH);
     this.stalkMesh.castShadow = false;
     this.flowerMesh.castShadow = false;
@@ -178,6 +181,19 @@ export class Growth {
     return true;
   }
 
+  /** Everything painted that stands on the ground, for the dark under it. */
+  standing(): Stander[] {
+    const out: Stander[] = [];
+    for (const list of [this.evergreens, this.leafies]) {
+      for (const t of list) {
+        const tall = t.thing.place.size * t.thing.coat * t.thing.grown * clamp(t.age, 0.1, 1);
+        out.push({ x: t.thing.place.x, z: t.thing.place.z, tall, wide: tall * 1.15 });
+      }
+    }
+    for (const c of this.cabins) { const s = c.group.scale.x; out.push({ x: c.group.position.x, z: c.group.position.z, tall: s * 2.6, wide: s * 10.5 }); }
+    return out;
+  }
+
   add(thing: Thing, grown = false): void {
     this.things.push(thing);
     const age = grown ? 9 : 0;
@@ -224,7 +240,7 @@ export class Growth {
       for (const t of list) {
         this.tone.copy(t.thing.tone);
         if (this.snow > 0) this.tone.lerp(new THREE.Color(0.85, 0.9, 1), 0.28 * this.snow);
-        mesh.setColorAt(t.slot, this.tone.multiplyScalar(1.12));
+        mesh.setColorAt(t.slot, this.tone.multiplyScalar(1.5));
       }
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }

@@ -4,7 +4,13 @@ import type { Kit } from '../platform/kit/types';
 
 export type SoundName = 'dab' | 'knife' | 'load' | 'wash' | 'pick' | 'grow' | 'cloud' | 'mountain' | 'cabin' | 'sky' | 'acorn' | 'squirrel' | 'log' | 'door' | 'hum' | 'hang' | 'step' | 'grass' | 'plank' | 'petal' | 'grind' | 'plant' | 'pour' | 'gift' | 'oak' | 'aim' | 'bow';
 
-export interface SoundState { fire: number; outdoors: number; water: number; dusk: number; rain: number }
+export interface SoundState {
+  fire: number; outdoors: number; water: number; dusk: number; rain: number;
+  /** 1 while the kettle sings. */
+  kettle: number;
+  /** Which side the fire and the lake are heard from, -1 left to 1 right. */
+  firePan: number; lakePan: number;
+}
 
 export interface Sound {
   update(dt: number, state: SoundState): void;
@@ -16,8 +22,25 @@ const note = (n: number): number => 130.81 * Math.pow(2, n / 12);
 const CHORDS: number[][] = [[0, 7, 14, 16], [-3, 4, 12, 16], [-7, 5, 9, 16], [-5, 2, 11, 14]];
 const SONG: number[][] = [[12, 16, 19, 23, 26], [12, 16, 19, 21, 24], [9, 12, 17, 21, 24], [11, 14, 19, 21, 26]];
 
+/** Steps of 0.4 seconds in one chord. */
+const STEPS = 24;
+/** The picking hand: which string of the chord (0 is the bass) falls on which step. */
+const PICKING: Array<[number, number]> = [[0, 0], [3, 2], [6, 3], [8, 4], [12, 1], [15, 3], [18, 2], [21, 4]];
+/** The tune, written for this game: [step, note] for each chord. Two verses, with room to breathe between them. */
+const VERSES: Array<Array<Array<[number, number]>>> = [
+  [[[0, 28], [3, 26], [6, 24], [12, 19], [18, 24]], [[0, 28], [6, 26], [9, 24], [15, 21]], [[0, 21], [6, 24], [9, 21], [12, 19], [18, 17]], [[0, 19], [6, 23], [12, 26], [18, 23]]],
+  [[[3, 19], [6, 24], [9, 28], [12, 31], [18, 28]], [[0, 28], [6, 24], [12, 21], [18, 24]], [[0, 24], [6, 29], [9, 28], [12, 24], [18, 21]], [[0, 26], [6, 23], [12, 19]]],
+];
+
 export function createSound(kit: Kit): Sound {
-  const { ctx, out } = kit.audio;
+  const { ctx } = kit.audio;
+  // Everything meets here, so a busy moment is held together instead of breaking up.
+  const out = ctx.createDynamicsCompressor();
+  out.threshold.value = -16;
+  out.ratio.value = 3.5;
+  out.attack.value = 0.008;
+  out.release.value = 0.25;
+  out.connect(kit.audio.out);
   const dry = ctx.createGain();
   dry.connect(out);
   const seconds = 2.4;
@@ -36,7 +59,11 @@ export function createSound(kit: Kit): Sound {
   const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const values = noise.getChannelData(0);
   for (let i = 0; i < values.length; i += 1) values[i] = Math.random() * 2 - 1;
-  const bed = (kind: BiquadFilterType, frequency: number, q: number): { filter: BiquadFilterNode; gain: GainNode } => {
+  const hearthSide = ctx.createStereoPanner();
+  hearthSide.connect(dry);
+  const lakeSide = ctx.createStereoPanner();
+  lakeSide.connect(dry);
+  const bed = (kind: BiquadFilterType, frequency: number, q: number, into: AudioNode = dry): { filter: BiquadFilterNode; gain: GainNode } => {
     const source = ctx.createBufferSource();
     source.buffer = noise;
     source.loop = true;
@@ -46,21 +73,35 @@ export function createSound(kit: Kit): Sound {
     filter.Q.value = q;
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    source.connect(filter).connect(gain).connect(dry);
+    source.connect(filter).connect(gain).connect(into);
     source.start(0, Math.random());
     return { filter, gain };
   };
   const wind = bed('bandpass', 460, 0.6);
-  const hearth = bed('lowpass', 210, 0.3);
-  const lake = bed('bandpass', 900, 0.5);
+  const hearth = bed('lowpass', 210, 0.3, hearthSide);
+  const lake = bed('bandpass', 900, 0.5, lakeSide);
   const shower = bed('bandpass', 1300, 0.25);
   const roof = bed('lowpass', 420, 0.4);
+  // The kettle: a breath of steam and a thin wavering note.
+  const steam = bed('highpass', 3600, 0.4, hearthSide);
+  const whistle = ctx.createOscillator();
+  const waver = ctx.createOscillator();
+  const waverDepth = ctx.createGain();
+  const whistleGain = ctx.createGain();
+  whistle.frequency.value = 1174;
+  waver.frequency.value = 5.2;
+  waverDepth.gain.value = 9;
+  whistleGain.gain.value = 0;
+  waver.connect(waverDepth).connect(whistle.frequency);
+  whistle.connect(whistleGain).connect(hearthSide);
+  whistle.start();
+  waver.start();
 
   const pad = ctx.createBiquadFilter();
   pad.type = 'lowpass';
   pad.frequency.value = 520;
   const padGain = ctx.createGain();
-  padGain.gain.value = 0.028;
+  padGain.gain.value = 0.01;
   pad.connect(padGain).connect(dry);
   padGain.connect(send);
   const voices = CHORDS[0].map((n) => [-4, 5].map((cents) => {
@@ -73,7 +114,7 @@ export function createSound(kit: Kit): Sound {
     return osc;
   }));
 
-  const tone = (type: OscillatorType, from: number, to: number, start: number, length: number, peak: number, echo: number, attack = 0.006) => {
+  const tone = (type: OscillatorType, from: number, to: number, start: number, length: number, peak: number, echo: number, attack = 0.006, side = 0) => {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
@@ -82,12 +123,14 @@ export function createSound(kit: Kit): Sound {
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.exponentialRampToValueAtTime(peak, start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-    osc.connect(gain).connect(dry);
+    osc.connect(gain);
+    if (side === 0) gain.connect(dry);
+    else { const place = ctx.createStereoPanner(); place.pan.value = side; gain.connect(place).connect(dry); }
     if (echo > 0) { const e = ctx.createGain(); e.gain.value = echo; gain.connect(e).connect(send); }
     osc.start(start);
     osc.stop(start + length + 0.05);
   };
-  const hush = (kind: BiquadFilterType, from: number, to: number, start: number, length: number, peak: number, attack = 0.01, q = 0.8) => {
+  const hush = (kind: BiquadFilterType, from: number, to: number, start: number, length: number, peak: number, attack = 0.01, q = 0.8, into: AudioNode = dry) => {
     const source = ctx.createBufferSource();
     source.buffer = noise;
     source.loop = true;
@@ -100,7 +143,7 @@ export function createSound(kit: Kit): Sound {
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.exponentialRampToValueAtTime(peak, start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-    source.connect(filter).connect(gain).connect(dry);
+    source.connect(filter).connect(gain).connect(into);
     source.start(start, Math.random());
     source.stop(start + length + 0.05);
   };
@@ -112,11 +155,20 @@ export function createSound(kit: Kit): Sound {
     tone('sine', f * 3.01, f * 3.01, start, 0.35, peak * 0.14, 0.2, 0.002);
   };
 
+  /** The tune is hummed on something like a wooden flute: soft at the front, a little breath in it. */
+  const flute = (n: number, start: number, length: number, peak: number) => {
+    tone('sine', note(n), note(n), start, length, peak, 0.9, 0.09);
+    tone('triangle', note(n) * 1.002, note(n) * 1.002, start, length * 0.8, peak * 0.3, 0.6, 0.12);
+    hush('bandpass', note(n) * 2, note(n) * 2, start, length * 0.4, peak * 0.22, 0.06, 5);
+  };
+
   let clock = 0;
+  let bar = -1;
+  let duckAt = 0;
   let chord = 0;
   let chordAt = 0;
-  let beat = 0;
-  let beatAt = 0;
+  let step = 0;
+  let stepAt = 0;
   let crackleAt = 0;
   let birdAt = 0;
   let cricketAt = 0;
@@ -127,31 +179,51 @@ export function createSound(kit: Kit): Sound {
       clock += dt;
       const now = ctx.currentTime;
       wind.filter.frequency.setTargetAtTime(430 + Math.sin(clock * 0.13) * 150 + Math.sin(clock * 0.41) * 70, now, 0.5);
-      wind.gain.gain.setTargetAtTime((0.016 + state.outdoors * 0.05) * (1 + 0.4 * Math.sin(clock * 0.23)), now, 0.5);
-      hearth.gain.gain.setTargetAtTime(state.fire * 0.13, now, 0.4);
-      lake.gain.gain.setTargetAtTime(state.water * 0.035 * (1 + 0.7 * Math.sin(clock * 0.9)), now, 0.4);
+      wind.gain.gain.setTargetAtTime((0.045 + state.outdoors * 0.13) * (1 + 0.4 * Math.sin(clock * 0.23)), now, 0.5);
+      hearth.gain.gain.setTargetAtTime(state.fire * 0.3, now, 0.4);
+      lake.gain.gain.setTargetAtTime(state.water * 0.1 * (1 + 0.7 * Math.sin(clock * 0.9)), now, 0.4);
       // Rain is a hiss outdoors and a soft drumming on the shingles indoors.
       shower.filter.frequency.setTargetAtTime(900 + state.outdoors * 1500, now, 0.4);
-      shower.gain.gain.setTargetAtTime(state.rain * (0.026 + state.outdoors * 0.07), now, 0.8);
-      roof.gain.gain.setTargetAtTime(state.rain * 0.09 * (1 - state.outdoors), now, 0.8);
+      shower.gain.gain.setTargetAtTime(state.rain * (0.05 + state.outdoors * 0.09), now, 0.8);
+      roof.gain.gain.setTargetAtTime(state.rain * 0.38 * (1 - state.outdoors), now, 0.8);
+      // The held chord breathes in and out under everything, and thins when it rains.
+      padGain.gain.setTargetAtTime((0.0095 + 0.005 * Math.sin(clock * 0.33)) * (1 - state.rain * 0.45), now, 0.6);
+      steam.gain.gain.setTargetAtTime(state.kettle * 0.012, now, 0.8);
+      whistleGain.gain.setTargetAtTime(state.kettle * (0.0035 + 0.002 * Math.sin(clock * 0.7)), now, 0.8);
+      hearthSide.pan.setTargetAtTime(state.firePan, now, 0.12);
+      lakeSide.pan.setTargetAtTime(state.lakePan, now, 0.12);
       if (now >= chordAt) {
-        chordAt = now + 9.6;
-        chord = (chord + 1) % CHORDS.length;
+        // The next chord follows on the beat; after a long gap it simply begins again.
+        chordAt = (chordAt < now - 1 ? now : chordAt) + STEPS * 0.4;
+        bar += 1;
+        step = 0;
+        stepAt = now;
+        chord = bar % CHORDS.length;
         voices.forEach((pair, v) => pair.forEach((osc) => osc.frequency.setTargetAtTime(note(CHORDS[chord][v]), now, 0.9)));
         pad.frequency.setTargetAtTime(560 - state.dusk * 160, now, 2);
       }
-      // A slow finger-picked figure, with gaps left in it.
-      if (beatAt < now - 1) beatAt = now;
-      while (beatAt < now + 0.15) {
-        beat += 1;
-        const strong = beat % 8 === 0;
-        if (strong) pluck(CHORDS[chord][0], beatAt, 0.05);
-        else if (Math.random() < 0.42) pluck(SONG[chord][(beat * 2 + Math.floor(Math.random() * 2)) % 5], beatAt + Math.random() * 0.02, 0.028 + Math.random() * 0.014);
-        beatAt += 0.6;
+      // A slow finger-picked figure under a tune that comes, rests, and comes back changed.
+      const turn = Math.floor(bar / CHORDS.length) % 4;
+      while (step < STEPS && stepAt < now + 0.15) {
+        for (const [at, string] of PICKING) {
+          // Between the verses, and towards evening, some strings are left alone.
+          if (at !== step || (at > 0 && Math.random() < 0.12 + (turn % 2) * 0.22 + state.dusk * 0.2)) continue;
+          pluck(string === 0 ? CHORDS[chord][0] : SONG[chord][string], stepAt + Math.random() * 0.018, string === 0 ? 0.05 : 0.026 + Math.random() * 0.012);
+        }
+        if (turn % 2 === 0) {
+          const line = VERSES[turn / 2][chord];
+          line.forEach(([at, n], i) => {
+            if (at !== step) return;
+            const next = i + 1 < line.length ? line[i + 1][0] : STEPS;
+            flute(n, stepAt + 0.02, Math.min(2.6, (next - at) * 0.4 + 0.35), 0.026);
+          });
+        }
+        step += 1;
+        stepAt += 0.4;
       }
       if (crackleAt < now - 1) crackleAt = now;
       while (crackleAt < now + 0.1) {
-        if (state.fire > 0.04) hush('highpass', 1500 + Math.random() * 3000, 1500, crackleAt, 0.02 + Math.random() * 0.04, state.fire * (0.03 + Math.random() * 0.1), 0.002);
+        if (state.fire > 0.04) hush('highpass', 1500 + Math.random() * 3000, 1500, crackleAt, 0.02 + Math.random() * 0.04, state.fire * (0.03 + Math.random() * 0.1), 0.002, 0.8, hearthSide);
         crackleAt += 0.05 + Math.random() * 0.32;
       }
       if (birdAt < now - 1) birdAt = now + 1;
@@ -159,13 +231,20 @@ export function createSound(kit: Kit): Sound {
         const loud = (0.008 + state.outdoors * 0.026) * (1 - state.dusk) * (1 - state.rain * 0.85);
         const base = 2300 + Math.random() * 1500;
         const calls = 2 + Math.floor(Math.random() * 4);
-        if (loud > 0.002) for (let i = 0; i < calls; i += 1) tone('sine', base * (1 + (i % 2) * 0.16), base * (0.86 + Math.random() * 0.3), birdAt + i * 0.14, 0.1, loud, 0.9, 0.012);
+        const side = Math.random() * 1.6 - 0.8 || 0.1;
+        if (loud > 0.002) for (let i = 0; i < calls; i += 1) tone('sine', base * (1 + (i % 2) * 0.16), base * (0.86 + Math.random() * 0.3), birdAt + i * 0.14, 0.1, loud, 0.9, 0.012, side);
         birdAt += 2.4 + Math.random() * 6;
       }
       if (dripAt < now - 1) dripAt = now;
       while (dripAt < now + 0.1) {
         if (state.rain > 0.1) tone('sine', 900 + Math.random() * 900, 500, dripAt, 0.04, state.rain * (0.006 + Math.random() * 0.012), 0.3, 0.002);
         dripAt += 0.05 + Math.random() * 0.13;
+      }
+      if (duckAt < now - 1) duckAt = now + 3;
+      while (duckAt < now + 0.1) {
+        const loud = state.water * 0.03 * (1 - state.dusk);
+        if (loud > 0.004) for (let i = 0; i < 3; i += 1) hush('bandpass', 1150, 760, duckAt + i * 0.21, 0.13, loud * 2.2, 0.02, 7, lakeSide);
+        duckAt += 7 + Math.random() * 10;
       }
       if (owlAt < now - 1) owlAt = now + 4;
       while (owlAt < now + 0.1) {

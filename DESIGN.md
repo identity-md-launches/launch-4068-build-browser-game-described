@@ -1,6 +1,6 @@
 # Happy Little Trees: design
 
-What is built now (stage 2 of 3: the world, the core loop and a whole day), for whoever works on it next.
+What is built now, for whoever works on it next. The game is finished: world, play, look and sound.
 
 ## Overview
 
@@ -45,7 +45,7 @@ copy those tags from the committed `dist/index.html` into the new one.
 
 | Token | Value | Job | Source |
 | --- | --- | --- | --- |
-| `theme.accent` | `#ffc46b` | Daylight bar, objective rule, main touch button edge, dot by the tagline | `src/game/index.ts:1143` |
+| `theme.accent` | `#ffc46b` | Daylight bar, objective rule, main touch button edge, dot by the tagline | `src/game/index.ts:1183` |
 | `theme.ink` | `#fbf1dc` | HUD text | same line |
 | `theme.surface` | `#24170d` | HUD panels | same line |
 | `INK` | `#f6ead2` | Text on overlay cards | `src/game/overlay.ts:28` |
@@ -104,8 +104,20 @@ The kit reports the free area through `kit.hud.layout()`, and the overlay is pla
 
 ## Elevation & Depth
 
-The overlay is flat: tinted translucent cards, no shadows. Depth belongs to the 3D world (sun shadows, haze over the
-hills, soft bloom above Low quality). Kit screens are light cards with one large shadow over a blurred view.
+The overlay is flat: tinted translucent cards, no shadows. Depth belongs to the 3D world. Kit screens are light cards
+with one large shadow over a blurred view.
+
+| What gives depth | Source | Note |
+| --- | --- | --- |
+| Sun shadows | `sun` in `src/game/index.ts` | Within 13 m of the cabin, or of the player outdoors. Drawn on every other frame, which halves their cost |
+| Ground patches | `Shade` in `src/game/shade.ts` | Soft dark under every tree, cabin, deer and bank stone, at any distance. They turn and stretch with the sun |
+| Floor patches | `under` in `src/game/studio.ts` | Under furniture, along the walls, and under the woodpile and bench |
+| Light shafts | `Beams` in `src/game/beams.ts` | Lean in through the window with the sun, strongest early and late, gone in rain |
+| Haze and sky | `setDay` in `src/game/daylight.ts` | Colour, fog and lamps for each hour |
+| Bloom, then `varnish` | `render` in `src/game/index.ts` | Glow on bright things, then slightly darker corners. Skipped at Low quality |
+
+Firelight is pale amber (`0xffc294`) and the window adds a little blue towards night. A stronger orange turned the wood
+blood red under the film-like tone mapping.
 
 Every touch is answered by motion and by one small light (`lightUp` in `src/game/index.ts`). A ring on the grass shows
 where an acorn will go. Before the glow is added, the `clean` step in `src/game/index.ts` replaces broken or
@@ -131,6 +143,7 @@ upright, 18px short) and pill buttons. World objects are rounded or hand-cut, ne
 | The day | `src/game/hours.ts` | Clock, parts of the day, weather times, day lengths, aims |
 | Petals and grinding | `Forage` in `src/game/forage.ts` | Nine beds, the bowl and three dishes |
 | Kettle, thing in the left hand | `Kettle`, `Pocket` in `src/game/kettle.ts` | The kettle warms only while the fire is lit |
+| Wind | `swaying` in `src/game/build.ts` | Bends grass and wildflowers; harder in rain, gentler with reduced motion |
 | Rain | `Shower` in `src/game/weather.ts` | Streaks outside only, never in the cabin |
 | Animals | `src/game/wildlife.ts` | Deer, ducks, butterflies, fireflies |
 | Tools | `TOOLS` in `src/game/tools.ts` | Fan brush, round brush, palette knife, liner brush, two-inch brush |
@@ -139,6 +152,18 @@ upright, 18px short) and pill buttons. World objects are rounded or hand-cut, ne
 
 Position on the canvas and place in the valley are tied together by `VIEW` and `placeThing` in `src/game/land.ts`.
 Change them only together with the window in `src/game/studio.ts`.
+
+### Sound
+
+Everything is made in `src/game/audio.ts` and meets in one compressor before `kit.audio.out`.
+
+| Layer | What it does |
+| --- | --- |
+| Music | Four chords of 9.6 s, a picked figure (`PICKING`), and a tune (`VERSES`) written for this game that plays, rests and returns changed. A quiet held chord swells under it and thins in rain |
+| Place | Wind, birds, ducks, owl, crickets, rain on the roof or in the open. Fire, kettle and lake are heard from the side they are on |
+| Answers | One sound for each thing the player does; notes are taken from the chord that is sounding |
+
+Keep the held chord quiet. At its first level it covered the rain and the fire.
 
 Reduced motion (`kit.reducedMotion`) removes walking bob, camera sway and the drift of the title and closing views,
 and cuts the particle bursts.
@@ -154,59 +179,70 @@ and cuts the particle bursts.
 
 ## Better Interface review
 
-Scope: the title, playing HUD (wide, upright, short) and end screens of the production build.
+Scope: the title, playing HUD (wide, upright, short) and end screens. The overlay's own code did not change in this
+stage, so its colours and sizes above still hold.
 
 | Domain | Coverage | Not performed |
 | --- | --- | --- |
-| Accessibility | Checked: focus ring on Play, keyboard Play, target sizes (probe), a reduced-motion day played through | Screen reader, browser 200% zoom, physical devices |
-| Layout | Checked at 320x640, 390x844, 844x390, 960x540 and 1280x720 | Other sizes |
-| Writing | Checked in source and on screen | None |
+| Accessibility | Checked: Play by keyboard, focus ring on Play, target sizes (probe), Escape to pause, a day with reduced motion | Screen reader, browser 200% zoom, physical devices |
+| Layout | Checked at 390x844, 844x390 and 1280x720 in nine states each (title, start, painting, a prompt, holding, after holding, fade, end); probe at 320, 390 and 1440 | Other sizes |
+| Writing | Checked: title, tagline and briefing (cut to three sentences) and the new wording | None |
 | Typography | Checked on screen | macOS and iOS rendering |
-| Colors | Declared pairs calculated (above) | HUD text drawn straight over the moving 3D view |
-| UI | Checked: cards, aim list, chips, ring, buttons, end panel; no themes exist | Slow-motion replay |
+| Colors | Declared pairs unchanged since they were calculated (above) | HUD text drawn straight over the moving 3D view |
+| UI | Checked on screen: cards, chips, ring, hold ring, buttons, end panel; no themes exist | Slow-motion replay |
 
 Found in this stage:
 
 | Severity | Finding | Fix | Recheck |
 | --- | --- | --- | --- |
-| HIGH | Looking down at the meadow could turn the whole view white, because the glow spread one broken pixel | Such pixels take their neighbours' colour before the glow (`src/game/index.ts:808`) | The same view is clear |
-| MEDIUM | A second dab on a tree over the water planted another tree instead of a second coat | The lookup also remembers where the brush touched (`nearest` in `src/game/growth.ts`) | Five dabs on one spot make one tree |
-| MEDIUM | Planting needed a steep look down, and a corner by the grinding stand could trap the player | Longer reach with a ring on the grass; the gap is closed | Both walked in the day run |
-| LOW | The highlight on an aim just met lowered its text to 2.9:1 over a bright view | Paler fill with a gold edge (`src/game/overlay.ts:68`) | Calculated at 4.6:1 |
+| MEDIUM | On the title screen the panel hid most of the window, so the valley was hardly seen | Camera moved back and turned (`src/game/index.ts:1143`) | Window, both easels and Bob Ross show at 1280x720 |
+| MEDIUM | A held chord covered the weather: rain, lake and fire measured the same loudness | Chord lowered, weather raised (`src/game/audio.ts:190`) | The five places measured now differ |
+| MEDIUM | Trees and cabins beyond 13 m had nothing under them and seemed to float | Ground patches (`src/game/shade.ts:36`) | Seen from the window and from above |
+| LOW | The evening cabin was almost pure red | Paler fire, a little blue from the window (`src/game/studio.ts:182`) | Seen in the closing view |
+| LOW | Light shafts left a comb pattern on the sill | They start at its inner edge (`src/game/beams.ts:9`) | Seen at the sill, clean |
+| LOW | The first view of the day aimed at the edge of the canvas | Turned towards it (`src/game/index.ts:43`) | Seen at 1280x720 |
 | LOW | Kit, protected: muted text on the panel calculates to 4.4:1 at worst, just under 4.5:1 | Reported only | Open |
 | LOW | Kit, protected: the page forbids pinch zoom, and the pause button is 38 by 34px | Reported only | Open |
 | LOW | Kit, protected: the title panel has both a border and a shadow (design probe) | Reported only | Open |
 
-Still in force from stage 1: look input is ignored for the first quarter second of a day, because capturing the mouse
-could throw the first view to the ceiling (`src/game/index.ts:941`), and touch labels stay short so the
-buttons clear the caption.
+Still in force from earlier stages: look input is ignored for the first quarter second of a day, because capturing the
+mouse could throw the first view to the ceiling (`src/game/index.ts:981`); touch labels stay short so
+the buttons clear the caption; and the `clean` step must stay before the bloom (`src/game/index.ts:830`).
 
 ## Validation
 
-Checked on Linux with headless Chromium and software rendering, so **no frame rate on a real graphics chip was
-measured**. The closing view draws about 549,000 triangles in 244 calls.
+Checked on Linux with headless Chromium 158 and software rendering. **No frame rate on a real graphics chip was
+measured**, so 30 frames a second at 1280x720 is a design target here, not a result.
 
 | Check | Result |
 | --- | --- |
-| `npm run build` (source check, type check, Vite) | Passed |
+| `npm run build` (source check, type check, Vite) | Passed, 29 files |
 | `npx tsc --noEmit -p .` | No errors |
-| Whole 6-minute day played by script, 960x540 | All 23 checks passed: mixing, washing, five brushes, second coat, acorns, squirrel and its gift, petals, grinding, petal paint, log, fire, kettle, tea, friend tree, two oaks planted and grown, hanging the picture. 5 of 5 aims. Hanging early did nothing before five minutes and ended the day after |
-| Whole 8-minute day by script, reduced motion | All 20 checks passed, 5 of 5 aims, ended by itself after 474 s |
-| Nearly idle day by touch, 390x844 and 320x640 | Ended by itself after 360 s as a win; HUD boxes do not meet and nothing overflows sideways |
-| White hills, 8 minutes, touch, 844x390 | Ended after 474 s; snow flurry, oak grown; Play again starts a clean day |
-| During every day | Progress never fell, health stayed 1, no page errors. The console shows one three.js notice about the kit's shadow setting |
+| Whole day on touch, 390x844, the production export | 33 of 33 |
+| Whole day on touch, 844x390, White hills | 33 of 33 |
+| Whole day on keyboard and mouse, 800x560: 6 minutes; 8 minutes on Gold hills | 32 of 32, both |
+| Whole day on a controller, 800x560: 6 minutes; 8 minutes on White hills | 32 of 32, both |
+| Idle day with reduced motion; pause, resume, quit to title, new day | 6 of 6. Ended by itself as a win after 360 s |
+| Phone turned on its side during the closing scene | The view was framed for the new shape |
+| Sound, one reading a second in five places | Never silent: lowest level 0.014, highest peak 0.33 of full scale |
+| Real clock and drawing, production export | Played, painted and sounded with no page errors and no outside requests (13 frames in 43 s, because every pixel was drawn by the processor) |
+| Low quality, 1280x720 | No shadows, bloom or varnish; 384,000 triangles; still readable |
 | Design probe (`taste.mjs`) | 15 of 16 checks passed; the failure is the protected title panel listed above |
+
+What a day covers: mixing, washing, all five brushes, a second coat, log and fire, acorns, squirrel, talking, petals,
+planting an oak, grinding, petal paint, kettle, tea, the friend tree, sunset, the end screen and Play again.
+
+Cost at High quality: about 360,000 to 490,000 triangles and 120 to 380 draw calls a frame, fewer than before this stage
+(540,000 to 610,000 triangles). The game's own code and three.js took about 3 ms a frame on the test machine.
 
 Limits of these checks:
 
-- The scripts used a stepped clock and skipped the drawing calls between pictures, because software rendering is slow.
-  Input, game code and the page were the real build.
-- With that stepped clock some closing pictures showed the old overlay behind the end panel. A log of the calls showed
-  the game clearing it on every frame, so this is put down to the test setup. It was not seen in a normally paced browser.
-- The design probe timed out as supplied, so it ran with the 3D drawing skipped and frames slowed. It judged the title
-  screen only.
-- Mouse look used events made by script. Touch was emulated. The controller was checked in stage 1 and not again.
-- No physical phone, screen reader or human player was used, so whether the day feels unhurried is a design judgement.
+- Whole days used a stepped clock without drawing, because software rendering is slow. All but the production touch day
+  ran on a copy of the source with a test hook added for jumping to an hour or a place; the hook is not in `src/game`.
+- Keyboard, mouse, touch and controller were all emulated. No physical phone, screen reader or human player was used.
+- The sound was measured, not listened to. The balance and the tune deserve a human ear.
+- The design probe timed out as supplied, so it ran with the 3D drawing skipped and the page held still. It judged the
+  title screen only.
 
 Decisions where the brief's rules met:
 

@@ -3,11 +3,12 @@
 // paints is added by growth.ts.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
-import { Batch, log, plank, stuff } from './build';
+import { Batch, log, plank, stuff, swaying, wind } from './build';
 import { buildSky, SKY_GLSL, skyUniforms, type Light } from './daylight';
 import { heightAt, JETTY, LAKE_Y, pathAt, SEASONS, type SeasonId } from './land';
 import { clamp, fbm2, makeRng, mix, noise2, smooth } from './noise';
-import { grainSurface, grassTexture, groundSurface, stoneSurface, woodSurface } from './textures';
+import type { Stander } from './shade';
+import { grainSurface, grassTexture, groundSurface, stoneSurface, strokeSurface, woodSurface } from './textures';
 import type { TreeKit } from './trees';
 
 export interface Valley {
@@ -15,6 +16,10 @@ export interface Valley {
   update(dt: number, clock: number, light: Light, camera: THREE.Camera, rain: number): void;
   /** Whether one of the old trees stands within reach of this spot. */
   wooded(x: number, z: number, reach: number): boolean;
+  /** The old trees and the stones on the bank, for the dark under them. */
+  readonly standing: Stander[];
+  /** The old trees throw shadows only while someone walks among them. */
+  shadows(on: boolean): void;
   /** Keeps a walker out of the lake and inside the meadow. Changes the point it is given. */
   keepIn(at: THREE.Vector3): void;
 }
@@ -180,6 +185,7 @@ export function buildValley(kit: Kit, scene: THREE.Scene, trees: TreeKit): Valle
   blades.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: 72 }, (_, i) => (i % 3 === 1 ? 1 : 0)), 3));
   const grassMaterial = new THREE.MeshStandardMaterial({ map: grassTexture(kit, 9), alphaTest: 0.42, roughness: 0.95 });
   grassMaterial.envMapIntensity = 0.5;
+  swaying(grassMaterial, 0.2);
   const grassCount = kit.quality === 'high' ? 7000 : kit.quality === 'medium' ? 4000 : 1500;
   const grass = new THREE.InstancedMesh(blades, grassMaterial, grassCount);
   const grassAt: Array<[number, number]> = [];
@@ -202,6 +208,7 @@ export function buildValley(kit: Kit, scene: THREE.Scene, trees: TreeKit): Valle
   scene.add(grass);
 
   // ---- path stones and the landing stage -----------------------------------
+  const standing: Stander[] = spots.map(([x, z, size]) => ({ x, z, tall: size, wide: size * 1.1 }));
   const batch = new Batch();
   const stone = stuff(grainSurface(kit, 41, 5, 5, 0.6), { roughness: 0.9, bump: 3, tint: 0xa39c90 });
   for (let z = -7.6; z > JETTY.near; z -= 1.15 + rand() * 0.5) {
@@ -216,6 +223,7 @@ export function buildValley(kit: Kit, scene: THREE.Scene, trees: TreeKit): Valle
     if (Math.abs(x - JETTY.x) < 2.4) continue;
     const r = 0.3 + rand() * 0.7;
     batch.add(stone, new THREE.IcosahedronGeometry(r, 1).scale(1.3, 0.7, 1), x, heightAt(x, z), z, rand(), rand() * 6, 0);
+    standing.push({ x, z, tall: r * 0.8, wide: r * 3.4 });
   }
   const oldWood = stuff(woodSurface(kit, 19, [0.42, 0.36, 0.29], 0.6), { roughness: 0.92, bump: 2 });
   for (let z = JETTY.near; z > JETTY.far; z -= 0.27) batch.add(oldWood, plank(JETTY.half * 2 + rand() * 0.12, 0.06, 0.24, 0.5), JETTY.x, JETTY.y - 0.03 + rand() * 0.012, z);
@@ -238,12 +246,14 @@ export function buildValley(kit: Kit, scene: THREE.Scene, trees: TreeKit): Valle
   scene.add(snow);
 
   // ---- birds over the water --------------------------------------------------
-  const birdMaterial = new THREE.MeshStandardMaterial({ color: 0x2c2f36, roughness: 0.9, side: THREE.DoubleSide });
+  const birdMaterial = stuff(strokeSurface(kit, 62, 0.8), { roughness: 0.9, bump: 1, tint: 0x3a3e47 });
+  birdMaterial.side = THREE.DoubleSide;
   const birds = Array.from({ length: 7 }, (_, i) => {
     const group = new THREE.Group();
     const wings = [-1, 1].map((side) => {
       const wing = new THREE.BufferGeometry();
       wing.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -0.22, side * 1.15, 0, 0.1, 0, 0, 0.24], 3));
+      wing.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0.5, 0, 1], 2));
       wing.computeVertexNormals();
       const mesh = new THREE.Mesh(wing, birdMaterial);
       group.add(mesh);
@@ -291,9 +301,12 @@ export function buildValley(kit: Kit, scene: THREE.Scene, trees: TreeKit): Valle
       lakeUniforms.uBank.value.setRGB(s.far[0] * 0.6, s.far[1] * 0.6, s.far[2] * 0.6);
       snow.visible = s.snow > 0;
     },
+    standing,
+    shadows(on) { wood.castShadow = on; boles.castShadow = on; },
     wooded(x, z, reach) { return spots.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < reach); },
     update(dt, clock, light, camera, rain) {
       skyUniforms.uTime.value = clock;
+      wind.value.set(clock, kit.reducedMotion ? 0.25 : 1 + rain * 0.9);
       sky.position.copy(camera.position);
       lakeUniforms.uHaze.value.copy(light.horizon);
       lakeUniforms.uFog.value = light.fog;

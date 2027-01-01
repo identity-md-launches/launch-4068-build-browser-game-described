@@ -55,7 +55,7 @@ export function buildBob(kit: Kit, look: ToolLook, at: THREE.Vector3, easelAt: T
   for (const side of [-1, 1]) torso.add(shirt, plank(0.045, 0.1, 0.01, 3), side * 0.05, 0.515, 0.088, -0.5, side * 0.35, side * 0.55);
   for (let i = 0; i < 4; i += 1) torso.add(eyeWhite, new THREE.CylinderGeometry(0.008, 0.008, 0.006, 8).rotateX(Math.PI / 2), 0, 0.13 + i * 0.095, 0.128 + i * 0.004);
   torso.add(skin, new THREE.CylinderGeometry(0.052, 0.062, 0.12, 14), 0, 0.57, 0.004);
-  torso.add(skin, new THREE.SphereGeometry(0.05, 12, 8).scale(1, 1.2, 0.5), 0, 0.5, 0.098);
+  torso.add(skin, new THREE.SphereGeometry(0.05, 12, 8).scale(0.72, 1.15, 0.3), 0, 0.515, 0.079, -0.45, 0, 0);
   torso.build(body);
 
   // ---- head ------------------------------------------------------------------
